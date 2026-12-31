@@ -11,16 +11,44 @@ it, standing on [kernoid](https://github.com/kernoid/kernoid); nobody needs them
 
 This repository is for the specification and our server with its web and terminal interfaces.
 
-konversacio is at its beginning: there is nothing to install yet, and nothing here is built.
+konversacio is at its beginning. There is a [draft of the protocol](docs/protocol.md) and a prototype on the command line that
+follows it: two people write in one end-to-end encrypted room, also while one of them is offline. Neither has been reviewed; do
+not use it for anything that matters. There is no server of its own, no app and no release yet.
+
 Why it exists and what it wants to become is in the [whitepaper](https://github.com/konversacio/whitepaper).
-The documentation is at [konversacio.dev](https://konversacio.dev).
+The documentation is at [konversacio.github.io/konversacio](https://konversacio.github.io/konversacio/).
 
 | Path | What |
 |---|---|
-| [docs/](docs/) | the documentation site – Jekyll, published by GitHub Actions |
+| [docs/](docs/) | the documentation site with the draft of the protocol – Jekyll, published by GitHub Actions |
+| [crates/konversacio-core](crates/konversacio-core/) | the protocol without network or disk: card, contacts, ways, room (MIT) |
+| [crates/konversacio-service](crates/konversacio-service/) | what a person does on one device, over kernoid's encrypted spaces (MIT) |
+| [crates/konversacio](crates/konversacio/) | the prototype's command line |
 
 The apps are to live in [konversacio/apps](https://github.com/konversacio/apps), the brand kit in
 [konversacio/brand](https://github.com/konversacio/brand).
+
+## Trying it
+
+It takes a relay of [kernoid](https://github.com/kernoid/kernoid) ([CONTRIBUTING.md](CONTRIBUTING.md) says how to run one) and
+two folders that stand for two devices. `ada.card` and `bob.card` are handed over in any way, the invitation in a secret one.
+
+```sh
+cargo build
+alias ada='target/debug/konversacio --dir ada' bob='target/debug/konversacio --dir bob'
+RELAY=http://127.0.0.1:8480/relay/konversacio   # where yours is
+
+ada new ada@example.org --relay $RELAY && ada card > ada.card
+bob new bob@example.net --relay $RELAY && bob card > bob.card
+ada contact bob.card && bob contact ada.card
+
+ada found Garden --key <founding key>  # prints the room
+ada invite <room> bob@example.net      # prints the invitation
+bob join <invitation>
+ada sync && bob sync
+ada say <room> hello && ada sync
+bob sync && bob read <room>
+```
 
 ## The name
 
@@ -46,6 +74,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md); what changed is in [CHANGELOG.md](CHANGE
 ## Licence
 
 [AGPL-3.0-or-later](LICENSES/AGPL-3.0-or-later.txt), an SPDX header in every source file ([REUSE](https://reuse.software)).
+The libraries `konversacio-core` and `konversacio-service` are under [MIT](LICENSES/MIT.txt), so that anybody can build on them.
 The documentation's text (`docs/`) is under [CC BY 4.0](LICENSES/CC-BY-4.0.txt).
 The copies of the brand's artwork are under [CC BY-ND 4.0](LICENSES/CC-BY-ND-4.0.txt); the brand (name, logo, marks)
 itself is not covered by any licence.

@@ -1255,7 +1255,6 @@ dependencies = [
  "kernoid-crypt",
  "kernoid-spaces",
  "konversacio-core",
- "serde",
  "serde_json",
 ]
 

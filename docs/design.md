@@ -6,7 +6,8 @@ nav_order: 2
 # Design notes
 
 What is planned beyond the [whitepaper](https://github.com/konversacio/whitepaper), until it becomes part of the
-specification. Nothing here is built, and nothing has been reviewed. What is not settled is marked **OPEN**.
+specification. What the first [draft of the protocol](protocol.md) has taken up stands there; the rest is not built, and nothing
+has been reviewed. What is not settled is marked **OPEN**.
 
 ## Editions
 
