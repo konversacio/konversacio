@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# The program: a small command line to try the draft with.
+[package]
+name = "konversacio"
+description = "konversacio on the command line: a prototype for the draft of its protocol"
+license = "AGPL-3.0-or-later"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+konversacio-core.workspace = true
+konversacio-service.workspace = true
+kernoid-core.workspace = true
+kernoid-runtime.workspace = true
+
+[dev-dependencies]
+kernoid-crypt.workspace = true
+# A relay in memory (AGPL, for the tests alone).
+kernoid-relay.workspace = true
+kernoid-spaces.workspace = true
+serde_json.workspace = true

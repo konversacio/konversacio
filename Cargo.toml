@@ -1,0 +1,42 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.99"
+repository = "https://github.com/konversacio/konversacio"
+# OPEN: a prototype. `true` from the first release on, when the crates' names are in order on crates.io.
+publish = false
+
+# Open ranges; Cargo.lock pins the versions, each the newest that is at least 14 days old (scripts/check-age.py), but for
+# falkOSS's own.
+[workspace.dependencies]
+konversacio-core = { path = "crates/konversacio-core", version = "0.0.0" }
+konversacio-service = { path = "crates/konversacio-service", version = "0.0.0" }
+kernoid-blob = "0.13.3"
+kernoid-core = { version = "0.13.3", features = ["log"] }
+kernoid-crypt = "0.13.3"
+kernoid-relay = { version = "0.13.3", default-features = false, features = ["testing"] }
+kernoid-runtime = { version = "0.13.3", features = ["cli"] }
+kernoid-spaces = "0.13.3"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_debug_implementations = "warn"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Debug builds keep file and line for backtraces, not the full debug information.
+[profile.dev]
+debug = "line-tables-only"
+
+# The post-quantum signatures are slow without optimisation.
+[profile.dev.package."*"]
+opt-level = 2

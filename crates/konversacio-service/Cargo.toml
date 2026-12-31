@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: MIT
+# Everything a person does with their rooms on one device, over kernoid's encrypted spaces. Interfaces use this alone.
+[package]
+name = "konversacio-service"
+description = "konversacio on a device: contacts, rooms and messages over end-to-end encrypted spaces, also offline"
+license = "MIT"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+konversacio-core.workspace = true
+kernoid-blob.workspace = true
+kernoid-core.workspace = true
+kernoid-crypt.workspace = true
+kernoid-spaces.workspace = true
+serde.workspace = true
+serde_json.workspace = true

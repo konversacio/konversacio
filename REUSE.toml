@@ -9,9 +9,8 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the konversacio contributors"
 
 [[annotations]]
-# Generated or JSON files of the Rust core and web app, if there are any (bin/new-project --rust-app).
-path = ["**/*.md", "**/.gitignore", "Cargo.lock", "web/package.json", "web/pnpm-lock.yaml", "web/tsconfig.json",
-  "web/src/lib/api-types.ts"]
+# Files that cannot carry a header.
+path = ["**/*.md", "**/.gitignore", "Cargo.lock"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "falkOSS – Falcon Lake Open Source Software gUG (haftungsbeschränkt) i. G. and the konversacio contributors"
 SPDX-License-Identifier = "AGPL-3.0-or-later"
