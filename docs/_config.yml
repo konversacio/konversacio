@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# The konversacio documentation at konversacio.dev, built from this folder with Jekyll and the remote theme Just the Docs
-# by .github/workflows/pages.yml (GitHub Actions, not a branch). The files in assets/ are copies from konversacio/brand.
+# The konversacio documentation, built from this folder with Jekyll and the remote theme Just the Docs by
+# .github/workflows/pages.yml (GitHub Actions, not a branch). The files in assets/ are copies from konversacio/brand.
+# OPEN: the domains. Once they are registered and point here: url https://konversacio.dev, and the first of the aux_links
+# https://konversacio.org.
 title: konversacio
 description: One address for every conversation – documentation
-url: https://konversacio.dev
+url: https://konversacio.github.io
 lang: en
 
 remote_theme: just-the-docs/just-the-docs@v0.10.0
@@ -19,7 +21,7 @@ back_to_top: true
 back_to_top_text: Back to top
 
 aux_links:
-  konversacio.org: https://konversacio.org
+  Website: https://konversacio.github.io/website/
   GitHub: https://github.com/konversacio/konversacio
 aux_links_new_tab: true
 
