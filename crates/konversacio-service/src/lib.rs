@@ -24,7 +24,7 @@ use konversacio_core::DOMAIN;
 use konversacio_core::card::{Card, CardError, Content, Way, belongs, is_safe};
 use konversacio_core::contact::{Contacts, NoWay, Refused, Taken, agree};
 use konversacio_core::rights::Rights;
-use konversacio_core::room::{Body, Known, Payload, Room, Sort, Standing, State, is_name, is_sign};
+use konversacio_core::room::{AHEAD_MS, Body, Known, Payload, Room, Sort, Standing, State, is_name, is_sign};
 
 /// How long a card is good for, in seconds: a year.
 const CARD_LASTS: u64 = 365 * 24 * 60 * 60;
@@ -117,6 +117,17 @@ fn now_ms() -> u64 {
     since.as_millis().try_into().unwrap_or(u64::MAX)
 }
 
+/// What one device wrote that is not shown yet: it is dated more than a day ahead, mostly by a clock that was wrong.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldBack {
+    /// The device, by its hash.
+    pub device: String,
+    /// How many events.
+    pub events: usize,
+    /// When the last of them will be shown, in milliseconds since 1970.
+    pub until_ms: u64,
+}
+
 /// A person's konversacio on one device.
 #[derive(Debug)]
 pub struct Device {
@@ -146,6 +157,11 @@ impl Device {
         Ok(Device { streams: Streams::with_transport(DOMAIN, device, store, transport).with_blobs(blobs) })
     }
 
+    /// Keeps what is written here until the next [`Device::sync`]: writing then waits for no network.
+    pub fn sending_at_sync(self) -> Device {
+        Device { streams: self.streams.sending_at_sync() }
+    }
+
     /// The spaces below, for what this crate does not do.
     pub fn streams(&mut self) -> &mut Streams {
         &mut self.streams
@@ -161,7 +177,10 @@ impl Device {
     }
 
     fn keys(&self) -> Result<HybridKeys, Error> {
-        let seed = self.streams.store().setting(None, "seed")?.ok_or_else(|| state("make a card first"))?;
+        let Some(seed) = self.streams.store().setting(None, "seed")? else {
+            self.card()?;
+            return Err(state("this device does not have your key: do this on the one where you made your card"));
+        };
         let seed = from_base64url(&seed).and_then(|seed| seed.try_into().ok());
         Ok(HybridKeys::from_seed(DOMAIN, seed.ok_or_else(|| state("the person's key is damaged"))?))
     }
@@ -180,7 +199,7 @@ impl Device {
         self.set(None, "card", &card.to_value())?;
         for room in self.streams.spaces()? {
             // Whoever is in a room sees the new card there; a room that cannot be written in stays as it is.
-            if let Err(error) = self.introduce(&room, &card)
+            if let Err(error) = self.introduce(&room, &card).and_then(|()| self.vouch(&room, &card))
                 && !matches!(error, Error::Removed | Error::Spaces(_))
             {
                 return Err(error);
@@ -191,8 +210,13 @@ impl Device {
 
     /// The card of the person at this device.
     pub fn card(&self) -> Result<Card, Error> {
-        let card = self.setting(None, "card")?.ok_or_else(|| state("make a card first"))?;
-        Ok(Card::of(&card)?)
+        self.own()?.ok_or_else(|| {
+            state("there is no card here: make one – or, if another device of yours linked this one, synchronise that one, then this")
+        })
+    }
+
+    fn own(&self) -> Result<Option<Card>, Error> {
+        Ok(self.setting(None, "card")?.map(|card| Card::of(&card)).transpose()?)
     }
 
     /// The people this device knows.
@@ -220,6 +244,7 @@ impl Device {
             return Err(state("a room's name is one line of at most 200 bytes"));
         }
         let card = self.card()?;
+        self.keys()?;
         let relay = agree(&Sort::Team, &card, &card)?;
         // No names: the relay could read them.
         let (room, code) = self.streams.found(relay, key, None, None)?;
@@ -234,6 +259,7 @@ impl Device {
     /// in the room: [`Device::remove`] takes its hash.
     pub fn recover(&mut self, room: &SpaceId, code: &RecoveryCode) -> Result<StreamsReport, Error> {
         let card = self.card()?;
+        self.keys()?;
         let relay = agree(&Sort::Team, &card, &card)?;
         self.streams.recover(relay, room, code, None)?;
         // A new device of the space, also where an old one had introduced itself.
@@ -246,8 +272,53 @@ impl Device {
         let device = self.streams.device_id(room)?.hex();
         let proof = belongs(&self.keys()?, room, &device, now_ms())?;
         let stream = self.streams.space_stream(room)?;
-        self.streams.write_signed(room, &stream, &Payload::Member { card: card.to_value(), proof })?;
+        self.streams.write_signed(room, &stream, &Payload::Member { card: card.to_value(), proof, device: None })?;
         self.set(Some(room), "introduced", &true.into())
+    }
+
+    /// Says whose the person's other devices in a room are, which cannot prove it themselves: the key is here alone. Done for
+    /// those that have no card there, or one older than `card`.
+    fn vouch(&mut self, room: &SpaceId, card: &Card) -> Result<(), Error> {
+        let (me, here) = (self.streams.person(room)?, self.streams.device_id(room)?);
+        let others: Vec<_> = self.streams.roster(room)?.devices_of(&me).cloned().collect();
+        let others: Vec<_> = others.iter().filter(|other| other.id != here && !is_recovery(&other.device)).collect();
+        if others.is_empty() {
+            return Ok(());
+        }
+        let (seen, keys, stream) = (self.room(room)?, self.keys()?, self.streams.space_stream(room)?);
+        for other in others.iter().map(|other| other.id.hex()) {
+            let shown = seen.members.get(&other).and_then(|member| member.card.as_ref());
+            // One with another key is a device the person lost, or the one they came back from.
+            if shown.is_some_and(|shown| shown.person() != card.person() || shown.number() >= card.number()) {
+                continue;
+            }
+            let proof = belongs(&keys, room, &other, now_ms())?;
+            let says = Payload::Member { card: card.to_value(), proof, device: Some(other) };
+            self.streams.write_signed(room, &stream, &says)?;
+        }
+        Ok(())
+    }
+
+    /// On a device without the person's key: takes the card that the one with the key showed for it.
+    fn adopt(&mut self, room: &SpaceId) -> Result<(), Error> {
+        let (seen, here) = (self.room(room)?, self.streams.device_id(room)?.hex());
+        let Some(card) = seen.members.get(&here).and_then(|member| member.card.as_ref()) else { return Ok(()) };
+        match self.own()? {
+            Some(own) if own.person() != card.person() => {
+                Err(state("this device belongs to somebody else than whoever linked it to this room"))
+            }
+            Some(own) if own.number() >= card.number() => Ok(()),
+            _ => self.set(None, "card", &card.to_value()),
+        }
+    }
+
+    /// A link for another device of the same person, good once and for a day: [`Device::join`] takes it on a device that has no
+    /// card. It is a secret as an invitation is, and worth more: whoever uses it is this person in the room.
+    pub fn link(&mut self, room: &SpaceId) -> Result<String, Error> {
+        self.writable(room)?;
+        self.keys()?;
+        // It may write and not manage, also if this one may: a device that is lost does less harm.
+        Ok(self.streams.invite(room, false)?)
     }
 
     /// An invitation for a contact, good once and for a day. It is a secret: whoever has it comes in and reads all that
@@ -284,7 +355,11 @@ impl Device {
 
     /// Asks to come into a room. It is there once the one who invited has synchronised, then this device.
     pub fn join(&mut self, invitation: &str) -> Result<SpaceId, Error> {
-        self.card()?;
+        if !is_link(invitation) {
+            self.card()?;
+        } else if self.streams.store().setting(None, "seed")?.is_some() {
+            return Err(state("this device has a card of its own: link one that has none"));
+        }
         if !invitation.split_once('#').is_some_and(|(relay, _)| is_safe(relay)) {
             return Err(CardError::Content("an invitation names a relay at https://").into());
         }
@@ -311,10 +386,19 @@ impl Device {
             }
             self.set(Some(room), "came", &serde_json::to_value(came).expect("JSON"))?;
         }
-        if !report.waiting && self.setting(Some(room), "introduced")?.is_none() {
-            self.introduce(room, &self.card()?)?;
-            report.queued = self.streams.queued(room)?;
+        if report.waiting {
+            return Ok(report);
         }
+        if self.streams.store().setting(None, "seed")?.is_none() {
+            self.adopt(room)?;
+            return Ok(report);
+        }
+        let card = self.card()?;
+        if self.setting(Some(room), "introduced")?.is_none() {
+            self.introduce(room, &card)?;
+        }
+        self.vouch(room, &card)?;
+        report.queued = self.streams.queued(room)?;
         Ok(report)
     }
 
@@ -329,8 +413,10 @@ impl Device {
         let roster = self.streams.roster(room)?;
         let founder = roster.records().first().ok_or_else(|| state("the room has not arrived yet"))?.author.hex();
         let (contacts, invited) = (self.contacts()?, self.came(room)?);
-        let known =
-            Known { room, founder: &founder, me: self.card()?.person(), contacts: &contacts, invited: &invited };
+        let me = self.own()?.map(|card| card.person());
+        let listed = roster.records().iter().flat_map(|record| &record.add_devices);
+        let persons = listed.map(|device| (device.id.hex(), device.person.to_string())).collect();
+        let known = Known { room, founder: &founder, me, persons: &persons, contacts: &contacts, invited: &invited };
         let mut seen = Room::of(&self.streams.signed_events(room, &stream)?, &known);
         if seen.state == State::Open {
             let rights = rights(&roster)?;
@@ -367,19 +453,30 @@ impl Device {
     /// The rights in the room, if the person at this device may manage it.
     fn managing(&self, room: &SpaceId) -> Result<Rights, Error> {
         let rights = self.rights(room)?;
-        if rights.may_manage(&self.streams.person(room)?) {
-            return Ok(rights);
+        if !rights.may_manage(&self.streams.person(room)?) {
+            return Err(state("only the founder and the administrators they appointed may do this"));
         }
-        Err(state("only the founder and the administrators they appointed may do this"))
+        self.may_here(room)?;
+        Ok(rights)
+    }
+
+    /// Whether this device, and not only its person, may manage the room: a linked one may not.
+    fn may_here(&self, room: &SpaceId) -> Result<(), Error> {
+        let here = self.streams.device_id(room)?;
+        if self.streams.roster(room)?.device(&here).is_some_and(|device| device.may(Permission::Members)) {
+            return Ok(());
+        }
+        Err(state("this device may not manage the room: do it on the one that linked it"))
     }
 
     /// The same for what is the founder's alone.
     fn founding(&self, room: &SpaceId) -> Result<Rights, Error> {
         let rights = self.rights(room)?;
-        if rights.founder == self.streams.person(room)? {
-            return Ok(rights);
+        if rights.founder != self.streams.person(room)? {
+            return Err(state("only the founder may do this"));
         }
-        Err(state("only the founder may do this"))
+        self.may_here(room)?;
+        Ok(rights)
     }
 
     /// Makes a contact in the room an administrator: they may invite, and remove whoever is none. In a room that stands still
@@ -446,13 +543,31 @@ impl Device {
     /// The devices something of which did not arrive here although something later did: the relay withheld it, or the
     /// device wrote two histories. What a relay withholds at the end nobody can see.
     pub fn incomplete(&self, room: &SpaceId) -> Result<BTreeSet<String>, Error> {
-        let problems = self.streams.log(room, &self.streams.space_stream(room)?)?.verify();
+        // What is held back is here: it leaves no gap.
+        let problems = self.streams.log(room, &self.streams.space_stream(room)?)?.all().verify();
         let device = |problem: ChainProblem| match problem {
             ChainProblem::Gap { device, .. }
             | ChainProblem::Fork { device, .. }
             | ChainProblem::BrokenLink { device, .. } => device.to_string(),
         };
         Ok(problems.into_iter().map(device).collect())
+    }
+
+    /// What is here and not shown yet, as it is dated more than a day ahead, by the device that wrote it. Nobody has to do anything
+    /// about it, and the room goes on; but whoever reads is told that something is missing.
+    pub fn held_back(&self, room: &SpaceId) -> Result<Vec<HeldBack>, Error> {
+        let roster = self.streams.roster(room)?;
+        let mut held: BTreeMap<String, HeldBack> = BTreeMap::new();
+        for ahead in self.streams.ahead(room)?.into_iter().filter(|ahead| ahead.held) {
+            // Signed events name their device by its hash, others by its name.
+            let named = roster.devices().find(|device| device.device == ahead.device);
+            let device = named.map_or_else(|| ahead.device.to_string(), |device| device.id.hex());
+            let until_ms = ahead.time.saturating_sub(AHEAD_MS);
+            let of = held.entry(device.clone()).or_insert(HeldBack { device, events: 0, until_ms });
+            of.events += ahead.events;
+            of.until_ms = of.until_ms.max(until_ms);
+        }
+        Ok(held.into_values().collect())
     }
 
     /// The hashes of the devices that are in the room now.
@@ -463,6 +578,7 @@ impl Device {
 
     /// The room, if one may write in it.
     fn writable(&self, room: &SpaceId) -> Result<Room, Error> {
+        self.card()?;
         let seen = self.room(room)?;
         if seen.state != State::Open {
             return Err(Error::Room(seen.state));
@@ -539,6 +655,7 @@ impl Device {
         self.sync(room)?;
         let (seen, roster, me) = (self.room(room)?, self.streams.roster(room)?, self.streams.person(room)?);
         if let Some(device) = roster.devices_of(&me).find(|device| device.id.hex() == who) {
+            self.managing(room)?;
             return Ok(self.streams.remove_device(room, &device.id)?);
         }
         let rights = self.managing(room)?;
@@ -557,6 +674,11 @@ impl Device {
         }
         Ok(())
     }
+}
+
+/// Whether an invitation is for another device of the person who made it ([`Device::link`]).
+fn is_link(invitation: &str) -> bool {
+    invitation.split_once('#').is_some_and(|(_, rest)| rest.split('.').nth(2) == Some("d"))
 }
 
 /// The device of a recovery code, which never writes.

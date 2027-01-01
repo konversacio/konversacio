@@ -67,6 +67,9 @@ pub enum Payload {
         card: Value,
         /// [`crate::card::belongs`], with the card's key.
         proof: Value,
+        /// Another device of the same person, if it is not the one that writes: it does not have the person's key.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        device: Option<String>,
     },
     /// Something said.
     Message {
@@ -100,6 +103,10 @@ pub enum Payload {
         text: String,
     },
 }
+
+/// How far ahead of a device's clock an event may be dated, in milliseconds: a day. What is dated later is held back until its
+/// time is no further ahead than that.
+pub const AHEAD_MS: u64 = 24 * 60 * 60 * 1000;
 
 /// The longest sign of a reaction, in bytes.
 pub const MAX_SIGN: usize = 64;
@@ -225,8 +232,10 @@ pub struct Known<'a> {
     pub room: &'a SpaceId,
     /// The device that founded it.
     pub founder: &'a str,
-    /// The key of the person at this device.
-    pub me: Sha256Hash,
+    /// The key of the person at this device; none if it waits for the person's other device to say whose it is.
+    pub me: Option<Sha256Hash>,
+    /// Every device that is or was in the room's list of members, and whose the list says it is.
+    pub persons: &'a BTreeMap<String, String>,
     /// The people known here.
     pub contacts: &'a Contacts,
     /// The devices that came in with an invitation from here, and the person it was made for; none if that one was
@@ -241,7 +250,7 @@ pub struct Room {
     pub name: String,
     /// Whether one can write.
     pub state: State,
-    /// Every device that wrote.
+    /// Every device that wrote, or that another one of its person spoke for.
     pub members: BTreeMap<String, Member>,
     /// What was said, in order.
     pub messages: Vec<Message>,
@@ -272,8 +281,13 @@ impl Room {
                     }
                     continue;
                 }
-                Ok(Payload::Member { card, proof }) => {
-                    room.show(&device, &card, &proof, known);
+                Ok(Payload::Member { card, proof, device: other }) => {
+                    let about = other.unwrap_or_else(|| device.clone());
+                    // A device speaks for itself and for others of the same person, as the list of members has it.
+                    let person = known.persons.get(&device);
+                    if about == device || (person.is_some() && person == known.persons.get(&about)) {
+                        room.show(&about, &card, &proof, known);
+                    }
                     continue;
                 }
                 Ok(Payload::Reaction { to, text, off }) => {
@@ -336,7 +350,7 @@ impl Room {
             return;
         }
         let person = card.person();
-        let standing = if person == known.me {
+        let standing = if Some(person) == known.me {
             Standing::Me
         } else if known.invited.get(device).is_some_and(|invited| *invited != Some(person)) {
             Standing::NotInvited

@@ -12,7 +12,7 @@ it, standing on [kernoid](https://github.com/kernoid/kernoid); nobody needs them
 This repository is for the specification and our server with its web and terminal interfaces.
 
 konversacio is at its beginning. There is a [draft of the protocol](docs/protocol.md) and a prototype on the command line that
-follows it: two people write in one end-to-end encrypted room, also while one of them is offline. Neither has been reviewed; do
+follows it: people talk in one end-to-end encrypted room, each on one device or several, also while one of them is offline. Neither has been reviewed; do
 not use it for anything that matters. There is no server of its own, no app and no release yet.
 
 Why it exists and what it wants to become is in the [whitepaper](https://github.com/konversacio/whitepaper).
@@ -45,9 +45,21 @@ ada contact bob.card && bob contact ada.card
 ada found Garden --key <founding key>  # prints the room, and a secret code in case the device is lost
 ada invite <room> bob@example.net      # prints the invitation
 bob join <invitation>
-ada sync && bob sync
-ada say <room> hello && ada sync
-bob sync && bob read <room>
+
+ada chat <room>                        # in one terminal
+bob chat <room>                        # in another: Ada's lets Bob in
+```
+
+What is typed is sent, and what others write appears as it comes. Without a network `chat` waits, keeps what you write and goes on by itself.
+`/reply <message> <text>` answers, `/react <message> <sign>` sets a sign, `/quit` or Ctrl+D ends. `say`, `sync` and `read` do the
+same step by step.
+
+Another device of yours is a folder in which no card was made. The link is a secret: whoever has it is you in this room.
+
+```sh
+ada link <room>                        # prints the link
+target/debug/konversacio --dir ada-phone join <link>
+target/debug/konversacio --dir ada-phone chat <room>
 ```
 
 ## The name

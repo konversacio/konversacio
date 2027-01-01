@@ -1226,6 +1226,7 @@ dependencies = [
 name = "konversacio"
 version = "0.0.0"
 dependencies = [
+ "kernoid-codec",
  "kernoid-core",
  "kernoid-crypt",
  "kernoid-relay",

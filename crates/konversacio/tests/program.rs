@@ -2,63 +2,12 @@
 //! The program itself: two people on two devices – two folders, a process for each command – over a relay behind a line
 //! that is cut for a while.
 
-use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::thread;
+mod common;
 
+use std::sync::atomic::Ordering;
+
+use common::{Folder, acquainted, line, run, try_run};
 use kernoid_crypt::stream::Permission;
-
-/// A line to `relay` of one's own, and the switch that cuts it.
-fn line(relay: &str) -> (String, Arc<AtomicBool>) {
-    let (host, path) = relay.strip_prefix("http://").unwrap().split_once('/').unwrap();
-    let (host, cut) = (host.to_owned(), Arc::new(AtomicBool::new(false)));
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = format!("http://{}/{path}", listener.local_addr().unwrap());
-    let is_cut = cut.clone();
-    thread::spawn(move || {
-        for near in listener.incoming().map_while(Result::ok) {
-            if is_cut.load(Ordering::SeqCst) {
-                continue;
-            }
-            let far = TcpStream::connect(&host).unwrap();
-            for (mut from, mut to) in [(near.try_clone().unwrap(), far.try_clone().unwrap()), (far, near)] {
-                thread::spawn(move || {
-                    let mut bytes = [0; 8192];
-                    while let Ok(read @ 1..) = from.read(&mut bytes) {
-                        if to.write_all(&bytes[..read]).is_err() {
-                            break;
-                        }
-                    }
-                    let _ = to.shutdown(Shutdown::Write);
-                });
-            }
-        }
-    });
-    (address, cut)
-}
-
-struct Folder(PathBuf);
-
-impl Drop for Folder {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-fn try_run(folder: &Path, arguments: &[&str]) -> Result<String, String> {
-    let program = env!("CARGO_BIN_EXE_konversacio");
-    let done = Command::new(program).arg("--dir").arg(folder).args(arguments).output().unwrap();
-    let text = |bytes| String::from_utf8(bytes).unwrap();
-    if done.status.success() { Ok(text(done.stdout)) } else { Err(text(done.stderr)) }
-}
-
-fn run(folder: &Path, arguments: &[&str]) -> String {
-    try_run(folder, arguments).unwrap_or_else(|error| panic!("{arguments:?}: {error}"))
-}
 
 #[test]
 fn two_devices_talk_through_a_relay_although_one_line_is_cut_for_a_while() {
@@ -66,13 +15,7 @@ fn two_devices_talk_through_a_relay_although_one_line_is_cut_for_a_while() {
     let (ada, bob) = (&all.0.join("ada"), &all.0.join("bob"));
     let relay = kernoid_relay::testing::start("konversacio");
     let (for_bob, cut) = line(&relay);
-    run(ada, &["new", "ada@example.org", "--relay", &relay]);
-    run(bob, &["new", "bob@example.net", "--relay", &for_bob]);
-    for (from, to) in [(ada, bob), (bob, ada)] {
-        let card = from.with_extension("card");
-        std::fs::write(&card, run(from, &["card"])).unwrap();
-        assert!(run(to, &["contact", card.to_str().unwrap()]).starts_with("new: "));
-    }
+    acquainted((ada, &relay), (bob, &for_bob));
 
     let found = run(ada, &["found", "Garden"]);
     let (room, code) = found.trim().split_once('\n').unwrap();

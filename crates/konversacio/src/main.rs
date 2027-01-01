@@ -2,14 +2,21 @@
 //! `konversacio`: the draft of the protocol on the command line, for trying it. All it does is in
 //! `konversacio_service`; here are the arguments and what is printed.
 
+mod chat;
+mod terminal;
+mod view;
+
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use kernoid_core::log::EventHash;
 use konversacio_core::card::Card;
 use konversacio_core::contact::Taken;
-use konversacio_core::room::{Body, Message, Room, Standing, State};
+use konversacio_core::room::{Room, State};
 use konversacio_service::{Device, Error};
+
+use view::{View, line};
 
 kernoid_runtime::commands! {
     /// Messages in end-to-end encrypted rooms: a prototype, not for anything that matters.
@@ -64,7 +71,10 @@ kernoid_runtime::commands! {
         Dismiss { room: String, who: String },
         /// An invitation for a contact: a secret, good once and for a day.
         Invite { room: String, address: String },
-        /// Come into a room with an invitation.
+        /// A link for another device of yours, where you have no card yet: a secret, good once and for a day. Whoever has it is you
+        /// in this room.
+        Link { room: String },
+        /// Come into a room with an invitation, or with a link from your other device.
         Join {
             #[arg(secret)]
             invitation: String,
@@ -75,6 +85,13 @@ kernoid_runtime::commands! {
         Sync { room: Option<String> },
         /// What was said in a room, as far as it is on this device.
         Read { room: String },
+        /// Talk in a room: shows what others write as it comes, and sends each line you type. Without a network it waits and goes on.
+        Chat {
+            room: String,
+            /// The longest time between two looks at the relay, in seconds; while people write it looks more often.
+            #[arg(long, default = "15", range = 1..=3600)]
+            every: u64,
+        },
         /// Say something; without a network it waits for the next `sync`.
         Say {
             room: String,
@@ -115,18 +132,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Somebody else's words for a terminal: without what would steer it or turn the text around.
-fn plain(text: &str) -> String {
-    let steers = |c: char| c.is_control() && c != '\n' && c != '\t';
-    let turns = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
-    text.chars().map(|c| if steers(c) || turns(c) { '\u{fffd}' } else { c }).collect()
-}
-
-/// The same in one line.
-fn line(text: &str) -> String {
-    plain(text).replace(['\n', '\t'], " ")
-}
-
 fn wrong(why: impl Into<String>) -> Error {
     Error::State(why.into())
 }
@@ -146,9 +151,9 @@ fn one<T: Clone>(all: impl Iterator<Item = (String, T)>, typed: &str, what: &str
     }
 }
 
-/// How a message is named here: the beginning of its hash.
-fn short(message: &Message) -> String {
-    message.id.hex()[..12].to_owned()
+/// The message in a room that is named by the beginning or the end of its hash.
+fn message(room: &Room, typed: &str) -> Result<EventHash, Error> {
+    one(room.messages.iter().map(|message| (message.id.hex(), message.id)), typed, "message")
 }
 
 fn run(dir: &Path, command: Command) -> Result<String, Error> {
@@ -159,9 +164,6 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
         rooms
     };
     let find = |typed: &str| one(known.iter().map(|room| (room.to_string(), room.clone())), typed, "room");
-    let message = |room: &Room, typed: &str| {
-        one(room.messages.iter().map(|message| (message.id.hex(), message.id)), typed, "message")
-    };
     Ok(match command {
         Command::New { address, name, relay } => {
             let card = device.issue(&address, name.as_deref(), relay.as_deref())?;
@@ -200,9 +202,10 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
             "dismissed\n".into()
         }
         Command::Invite { room, address } => format!("{}\n", device.invite(&find(&room)?, &address)?),
+        Command::Link { room } => format!("{}\n", device.link(&find(&room)?)?),
         Command::Join { invitation } => {
             let room = device.join(&invitation)?;
-            format!("{room}\nwaiting: whoever invited you has to synchronise, then you\n")
+            format!("{room}\nwaiting: the device this came from has to synchronise, then you\n")
         }
         Command::Rooms => {
             let (rooms, waiting) = device.rooms()?;
@@ -234,10 +237,11 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
                             }
                         }
                         if !report.waiting {
-                            let state = device.room(&room)?.state;
-                            if matches!(state, State::Usurped | State::Founderless) {
-                                text += &format!("\n    {state}");
+                            let view = View::of(&device, &room)?;
+                            if matches!(view.room.state, State::Usurped | State::Founderless) {
+                                text += &format!("\n    {}", view.room.state);
                             }
+                            view.held_back().iter().for_each(|held| text += &format!("\n    {held}"));
                         }
                         text.push('\n');
                     }
@@ -254,7 +258,11 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
             }
             text
         }
-        Command::Read { room } => read(&device, &find(&room)?)?,
+        Command::Read { room } => View::of(&device, &find(&room)?)?.read(),
+        Command::Chat { room, every } => {
+            let room = find(&room)?;
+            chat::run(device, &room, std::time::Duration::from_secs(every))?
+        }
         Command::Say { room, text, reply } => {
             let room = find(&room)?;
             let seen = device.room(&room)?;
@@ -295,75 +303,4 @@ fn sent(device: &Device, room: &kernoid_core::SpaceId, id: &str) -> Result<Strin
         0 => format!("{id}\n"),
         waits => format!("{id}  (kept here: {waits} still to send)\n"),
     })
-}
-
-fn read(device: &Device, id: &kernoid_core::SpaceId) -> Result<String, Error> {
-    let room = device.room(id)?;
-    let present = device.present(id)?;
-    let mut text = format!("# {}  ({})\n", line(&room.name), room.state);
-    let who = |device: &str| {
-        let Some(member) = room.members.get(device) else { return format!("device {}", &device[..12]) };
-        let name =
-            member.card.as_ref().map_or_else(|| format!("device {}", &device[..12]), |card| line(card.address()));
-        let mark = match member.standing {
-            Standing::Me | Standing::Contact => "",
-            Standing::Unknown => " [key not known]",
-            Standing::OtherKey => " [NOT THE KEY YOU KNOW]",
-            Standing::Unconfirmed => " [says nothing of who they are]",
-            Standing::NotInvited => " [CAME IN WITH AN INVITATION THAT WAS NOT THEIRS]",
-        };
-        format!("{name}{mark}")
-    };
-    let rights = device.rights(id)?;
-    let (founder, administrators, offenders) = (
-        device.devices_of(id, [&rights.founder])?,
-        device.devices_of(id, &rights.administrators)?,
-        device.devices_of(id, &rights.offenders)?,
-    );
-    let several = |hash: &String| {
-        // Two devices under one address are told apart by their hashes.
-        let address = |hash: &String| room.members.get(hash)?.card.as_ref().map(|card| card.address().to_owned());
-        address(hash).is_some() && present.iter().filter(|other| address(other) == address(hash)).count() > 1
-    };
-    let role = |device: &String| {
-        let mut role = String::new();
-        for (devices, what) in
-            [(&founder, " (founder)"), (&administrators, " (administrator)"), (&offenders, " [BROKE THE RULES]")]
-        {
-            role += if devices.contains(device) { what } else { "" };
-        }
-        if several(device) { format!("{role} ({device})") } else { role }
-    };
-    let here: Vec<_> = present.iter().map(|device| format!("{}{}", who(device), role(device))).collect();
-    text += &format!("in the room: {}\n", here.join(", "));
-    if room.state == State::Usurped {
-        text += if rights.founder == device.person(id)? {
-            "nobody writes until you have settled it: `dismiss`, `remove` or `appoint` everybody marked as having broken the rules\n"
-        } else {
-            "nobody writes until the founder has settled it: tell them in another way\n"
-        };
-    }
-    for device in device.incomplete(id)? {
-        text += &format!("SOMETHING IS MISSING of what {} wrote\n", who(&device));
-    }
-    for message in &room.messages {
-        let gone = if present.contains(&message.device) { "" } else { " (no longer in the room)" };
-        let body = match &message.body {
-            Body::Text(text) => plain(text),
-            Body::File { name, size, .. } => format!("[file {}, {size} bytes]", line(name)),
-            Body::Other { kind, text } => format!("[{kind}] {}", text.as_deref().map(plain).unwrap_or_default()),
-        };
-        let answers = match message.reply {
-            Some((to, true)) => format!("(to {}) ", &to.hex()[..12]),
-            Some((_, false)) => "(to a message that is not here) ".into(),
-            None => String::new(),
-        };
-        text +=
-            &format!("{}  {}{gone}: {answers}{}\n", short(message), who(&message.device), body.replace('\n', "\n    "));
-        for (sign, devices) in &message.reactions {
-            let devices: Vec<_> = devices.iter().map(|device| who(device)).collect();
-            text += &format!("    {} {}\n", line(sign), devices.join(", "));
-        }
-    }
-    Ok(text)
 }

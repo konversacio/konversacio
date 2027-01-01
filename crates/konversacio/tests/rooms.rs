@@ -7,15 +7,19 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use kernoid_core::SpaceId;
 use kernoid_core::log::{Event, Hlc};
+use kernoid_core::{Bytes, SpaceId};
+use kernoid_crypt::pq::HybridKeys;
+use kernoid_crypt::signed::{Signed, device_of};
 use kernoid_crypt::stream::{Permission, PersonId};
 use kernoid_spaces::SyncError;
+use kernoid_spaces::store::Backend as _;
+use kernoid_spaces::store::streams::{NewEvent, StreamBackend as _};
 use kernoid_spaces::transport::{Transport, default_transport};
 use konversacio_core::DOMAIN;
 use konversacio_core::contact::{Refused, Taken};
-use konversacio_core::room::{Body, Payload, Room, Standing, State};
-use konversacio_service::{Device, Error};
+use konversacio_core::room::{AHEAD_MS, Body, Payload, Room, Standing, State};
+use konversacio_service::{Device, Error, HeldBack};
 use serde_json::{Value, json};
 
 /// A network that can be off, or deliver every request twice – and a relay that does not hand out everything.
@@ -94,12 +98,18 @@ impl Drop for Person {
 
 impl Person {
     fn new(address: &str, relay: &str) -> Person {
+        let mut person = Self::blank();
+        person.device.issue(address, None, Some(relay)).unwrap();
+        person
+    }
+
+    /// A device nobody has made a card on.
+    fn blank() -> Person {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let next = NEXT.fetch_add(1, Ordering::SeqCst);
         let folder = std::env::temp_dir().join(format!("konversacio-{}-{next}", std::process::id()));
         let network = Arc::new(Network::default());
-        let mut device = Self::open(&folder, &network);
-        device.issue(address, None, Some(relay)).unwrap();
+        let device = Self::open(&folder, &network);
         Person { device, network, folder }
     }
 
@@ -308,50 +318,180 @@ fn a_kind_nobody_knows_is_shown_by_its_text_and_a_false_beginning_is_ignored() {
     assert_eq!(seen.messages[1].reply, Some((missing, false)));
 }
 
-/// Bob's program writes an event with a time of his choice, and Ada gets it.
-fn lies_about_the_time(bob: &mut Person, ada: &mut Person, room: &SpaceId, wall_ms: u64, counter: u32) {
-    let streams = bob.device.streams();
+/// Somebody's program says something with a time of its choice; it goes out with the next synchronisation.
+fn says_at(person: &mut Person, room: &SpaceId, (wall_ms, counter): (u64, u32), text: &str) {
+    let streams = person.device.streams();
     let stream = streams.space_stream(room).unwrap();
-    let (seq, prev) = streams.log(room, &stream).unwrap().chain_head(streams.device_name());
-    let time = Hlc { wall_ms, counter, device: streams.device_name().clone() };
-    let event = Event::new(time, seq, prev, &json!({ "kind": "nothing" })).unwrap();
-    streams.write_events(&[(room.clone(), stream, event)]).unwrap();
-    ada.device.sync(room).unwrap();
+    let state: Value = serde_json::from_str(&streams.store().space_state(room).unwrap().unwrap()).unwrap();
+    let seed = kernoid_codec::hex::decode(state["seed"].as_str().unwrap()).unwrap().try_into().unwrap();
+    let keys = HybridKeys::from_seed(DOMAIN, seed);
+    let device = device_of(keys.verifying());
+    let (seq, prev) = streams.log(room, &stream).unwrap().all().chain_head(&device);
+    let says = json!({ "kind": "message", "text": text });
+    let event = Event::new(Hlc { wall_ms, counter, device }, seq, prev, &says).unwrap();
+    let signed = Signed::sign(event, &keys).unwrap();
+    let (hash, canonical) = (signed.id().to_string(), signed.to_canonical());
+    let payload = json!({ "kind": "event", "event": Bytes(canonical.clone()) }).to_string().into_bytes();
+    let new = NewEvent { space: room.clone(), stream, hash, canonical, kind: "event", payload };
+    streams.store_mut().add_new_events(&[new]).unwrap();
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64
 }
 
 const LAST_MS: u64 = (1 << 53) - 1;
 
-/// A member whose clock is ahead draws the clocks of all others along. A gap of the draft and of what is below;
-/// `docs/protocol.md` names it.
+/// What is dated far ahead is held back and named, and nobody is held up or drawn along by it.
 #[test]
-fn a_false_clock_of_one_member_is_everybodys_from_then_on() {
+fn a_false_clock_of_one_member_holds_back_their_words_and_nobody_elses() {
     const YEAR_MS: u64 = 365 * 24 * 60 * 60 * 1000;
-    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-    for ahead in [now() + YEAR_MS, LAST_MS] {
-        let (mut ada, mut bob, room) = two(&relay());
-        lies_about_the_time(&mut bob, &mut ada, &room, ahead, 0);
+    for ahead in [(now_ms() + YEAR_MS, 0), (LAST_MS, 0), (LAST_MS, u32::MAX)] {
+        let relay = relay();
+        let (mut ada, mut bob, room) = two(&relay);
+        says_at(&mut bob, &room, ahead, "from the future");
+        assert_eq!(bob.device.sync(&room).unwrap().sent, 1);
+        ada.device.sync(&room).unwrap();
         ada.says(&room, "when is now?");
         bob.device.sync(&room).unwrap();
         bob.says(&room, "later");
         ada.device.sync(&room).unwrap();
-        let seen = ada.device.room(&room).unwrap();
-        assert!(seen.messages.iter().all(|message| message.wall_ms == ahead));
-        // The counter still keeps what followed what.
-        assert_eq!(texts(&seen), ["when is now?", "later"]);
+        // Whoever comes later sees the same.
+        let mut cleo = Person::new("cleo@example.com", &relay);
+        ada.knows(&cleo);
+        comes(&mut ada, &mut cleo, &room, "cleo@example.com");
+        bob.device.sync(&room).unwrap();
+
+        let of_bob = ada.device.room(&room).unwrap().messages[1].device.clone();
+        for person in [&ada, &bob, &cleo] {
+            let seen = person.device.room(&room).unwrap();
+            assert_eq!((texts(&seen), seen.state), (vec!["when is now?".into(), "later".into()], State::Open));
+            assert!(seen.messages.iter().all(|message| message.wall_ms <= now_ms() + 1000));
+            let held = HeldBack { device: of_bob.clone(), events: 1, until_ms: ahead.0 - AHEAD_MS };
+            assert_eq!(person.device.held_back(&room).unwrap(), [held]);
+            // Nothing is missing that did not arrive.
+            assert!(person.device.incomplete(&room).unwrap().is_empty());
+        }
     }
 }
 
-/// With the last time there is and the last counter, nothing comes after: what is said then stands in the order of hashes.
+/// Up to a day ahead is taken as it is, and what was held back is shown once it is no further ahead than that.
 #[test]
-fn after_the_last_time_there_is_nothing_has_an_order() {
+fn what_was_held_back_is_shown_when_its_time_has_come() {
     let (mut ada, mut bob, room) = two(&relay());
-    lies_about_the_time(&mut bob, &mut ada, &room, LAST_MS, u32::MAX);
-    let mut said: Vec<_> = (0..4).map(|n| (ada.says(&room, &n.to_string()), n.to_string())).collect();
-    said.sort();
-    let by_hash: Vec<_> = said.into_iter().map(|(_, text)| text).collect();
-    assert_eq!(ada.sees(&room), by_hash);
+    let soon = now_ms() + AHEAD_MS + 8_000;
+    says_at(&mut bob, &room, (soon, 0), "tomorrow");
     bob.device.sync(&room).unwrap();
-    assert_eq!(bob.sees(&room), by_hash);
+    assert_eq!(ada.device.sync(&room).unwrap().received, 0);
+    ada.says(&room, "today");
+    assert_eq!((ada.sees(&room), ada.device.held_back(&room).unwrap().len()), (vec!["today".into()], 1));
+    std::thread::sleep(std::time::Duration::from_millis((soon + 100).saturating_sub(now_ms() + AHEAD_MS)));
+    assert_eq!(ada.device.sync(&room).unwrap().received, 1);
+    assert!(ada.device.held_back(&room).unwrap().is_empty());
+    // From now on it counts: what is said after it stands after it, and carries its time.
+    ada.says(&room, "after that");
+    bob.device.sync(&room).unwrap();
+    for person in [&ada, &bob] {
+        assert_eq!(person.sees(&room), ["today", "tomorrow", "after that"]);
+        assert_eq!(person.device.room(&room).unwrap().messages[2].wall_ms, soon);
+    }
+}
+
+/// Another device of `person` in the room, which has no card before it is linked.
+fn linked(person: &mut Person, room: &SpaceId) -> Person {
+    let mut other = Person::blank();
+    other.device.join(&person.device.link(room).unwrap()).unwrap();
+    assert!(other.device.sync(room).unwrap().waiting);
+    assert_eq!(person.device.sync(room).unwrap().added.len(), 1);
+    person.device.sync(room).unwrap();
+    other.device.sync(room).unwrap();
+    other
+}
+
+#[test]
+fn two_devices_of_one_person_are_that_person_to_everybody() {
+    let (mut ada, mut bob, room) = two(&relay());
+    let mut phone = linked(&mut ada, &room);
+    assert_eq!(phone.device.card().unwrap(), ada.device.card().unwrap());
+    // Both write while neither has a network.
+    ada.online(false);
+    phone.online(false);
+    ada.says(&room, "from the laptop");
+    phone.says(&room, "from the phone");
+    for person in [&mut ada, &mut phone, &mut bob] {
+        person.online(true);
+        person.device.sync(&room).unwrap();
+    }
+    ada.device.sync(&room).unwrap();
+    for (person, standing) in [(&ada, Standing::Me), (&phone, Standing::Me), (&bob, Standing::Contact)] {
+        let seen = person.device.room(&room).unwrap();
+        assert_eq!(texts(&seen), ["from the laptop", "from the phone"]);
+        assert_ne!(seen.messages[0].device, seen.messages[1].device);
+        for message in &seen.messages {
+            let member = &seen.members[&message.device];
+            assert_eq!((member.standing, member.card.as_ref().unwrap().address()), (standing, "ada@example.org"));
+        }
+    }
+    // A newer card goes to both.
+    let relay = "https://relay.example.org/relay/konversacio";
+    ada.device.issue("ada@example.com", None, Some(relay)).unwrap();
+    phone.device.sync(&room).unwrap();
+    assert_eq!(phone.device.card().unwrap().address(), "ada@example.com");
+    bob.device.sync(&room).unwrap();
+    let seen = bob.device.room(&room).unwrap();
+    assert_eq!(seen.members.values().filter(|m| m.card.as_ref().unwrap().address() == "ada@example.com").count(), 2);
+}
+
+#[test]
+fn a_linked_device_has_neither_the_key_nor_the_right_to_manage() {
+    let (mut ada, mut bob, room) = two(&relay());
+    let mut phone = linked(&mut ada, &room);
+    assert!(phone.device.streams().store().setting(None, "seed").unwrap().is_none());
+    assert!(phone.device.issue("ada@example.org", None, None).is_err());
+    assert!(phone.device.found("Shed", None).is_err());
+    assert!(phone.device.link(&room).is_err());
+    phone.knows(&bob);
+    assert!(phone.device.invite(&room, "bob@example.net").is_err());
+    assert!(phone.device.appoint(&room, "bob@example.net").is_err());
+    assert!(phone.device.remove(&room, "bob@example.net").is_err());
+    assert_eq!(phone.device.rooms().unwrap().0.len(), 1);
+    // Nobody broke a rule, and the founder is still there.
+    assert_eq!(ada.device.room(&room).unwrap().state, State::Open);
+    // A link is for a device without a card.
+    assert!(bob.device.join(&ada.device.link(&room).unwrap()).is_err());
+
+    // The phone is lost.
+    phone.says(&room, "where am I?");
+    ada.device.sync(&room).unwrap();
+    let lost = ada.device.room(&room).unwrap().messages[0].device.clone();
+    ada.device.remove(&room, &lost).unwrap();
+    ada.says(&room, "my phone is gone");
+    assert!(matches!(phone.device.sync(&room), Err(Error::Removed)));
+    bob.device.sync(&room).unwrap();
+    assert_eq!(bob.sees(&room), ["where am I?", "my phone is gone"]);
+    assert_eq!(phone.sees(&room), ["where am I?"]);
+}
+
+/// A member who manages nothing has a second device, too.
+#[test]
+fn a_linked_device_writes_only_once_it_is_known_whose_it_is() {
+    let (mut ada, mut bob, room) = two(&relay());
+    let mut tablet = Person::blank();
+    tablet.device.join(&bob.device.link(&room).unwrap()).unwrap();
+    // Let in, but the program ended before it said whose the device is.
+    bob.device.streams().sync(&room).unwrap();
+    assert!(!tablet.device.sync(&room).unwrap().waiting);
+    assert!(tablet.device.say(&room, "who am I?", None).is_err());
+    bob.restart();
+    bob.device.sync(&room).unwrap();
+    bob.device.sync(&room).unwrap();
+    tablet.device.sync(&room).unwrap();
+    tablet.says(&room, "I am Bob's");
+    ada.device.sync(&room).unwrap();
+    let seen = ada.device.room(&room).unwrap();
+    assert_eq!(seen.members[&seen.messages[0].device].standing, Standing::Contact);
+    // The link is used up.
+    assert_eq!(ada.device.present(&room).unwrap().len(), 3);
 }
 
 /// What a relay withholds shows only once something later of the same device arrives, and it is lost to this device even if

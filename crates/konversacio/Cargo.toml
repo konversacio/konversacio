@@ -16,10 +16,13 @@ workspace = true
 [dependencies]
 konversacio-core.workspace = true
 konversacio-service.workspace = true
+# Dates.
+kernoid-codec.workspace = true
 kernoid-core.workspace = true
 kernoid-runtime.workspace = true
 
 [dev-dependencies]
+kernoid-codec = { workspace = true, features = ["base64"] }
 kernoid-crypt.workspace = true
 # A relay in memory (AGPL, for the tests alone).
 kernoid-relay.workspace = true

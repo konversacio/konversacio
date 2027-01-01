@@ -37,8 +37,8 @@ Edition 0 knows one kind of room, the team room, and one way, the encrypted *spa
 kind whose promise can be kept with a server of today, because there the server may know who is a member. One way without a
 bridge is enough to try out card, room, events and writing offline.
 
-Not in edition 0: private and public rooms, letters, bridges to mail, Matrix or MIMI, calls and stages, moving, several
-devices of one person, and rights within a room beyond those of its administrators.
+Not in edition 0: private and public rooms, letters, bridges to mail, Matrix or MIMI, calls and stages, moving, and rights within
+a room beyond those of its administrators. A person can have several devices in a room, but only one of them has their key.
 
 ## Encoding and keys
 
@@ -95,7 +95,7 @@ The first card of a person is believed. To be sure, two people compare the whole
 over a way they trust.
 
 **OPEN:** where a card is found, and how a domain confirms that it gave somebody the name – until then the address is only
-what the card says; several devices; revoking a key; a second history hidden behind cards that were never seen, which nobody
+what the card says; how the person's key gets to another device; revoking a key; a second history hidden behind cards that were never seen, which nobody
 notices today.
 
 ## Ways
@@ -123,6 +123,11 @@ A room is one space with one stream of events.
 - **Members.** Before it says anything, each device writes an event `member` with the person's `card` and a `proof`: an event of the kind
   `belongs`, signed with the key on the card, that names the room and the device. The proof is worth nothing in another room
   or for another device. A device cannot change to another person.
+- **Another device of the same person.** The device with the person's key makes a link: an invitation for a device, not for a person. The other
+  device comes in with it when the first one synchronises. It does not get the key, so the first one speaks for it, with an event
+  `member` that names it in `device` and brings a proof for it. Programs take such an event only if the space's list of members has
+  both devices as the same person's. The linked device takes its card from there, and writes nothing before. It may write, but not
+  manage the room, invite or sign a card, not even if its person founded the room.
 - **Coming in.** The founder or an administrator makes an invitation for one contact. It is a secret, good once and for 24 hours,
   and goes to the contact over a way nobody else reads. The guest comes in when the one who invited them synchronises, and may
   write, but not invite.
@@ -205,6 +210,11 @@ Strangers are shown as unknown, and the founder can dismiss the administrator an
 **OPEN:** handing the founder's role to somebody else while the founder is there; an administrator who breaks the rule and then
 leaves or is removed by another program that does not keep to it – nobody is marked any more, and the room goes on.
 
+A false clock is no breach: what it dates too far ahead is [held back](#events), and the room goes on.
+
+**OPEN**, for a person's devices: a link is for one room, and the contacts do not come with it; whoever does not manage the room cannot
+remove a device of their own that is lost, and the founder can only remove the person with all devices.
+
 **OPEN**, for the room as a whole: leaving; renaming; how the others
 learn of a wrong guest; how to treat a device that never proves whose it is – today it is shown as unconfirmed, and writing goes on; a card that expires
 while its owner is in the room, which is not noticed there today.
@@ -214,23 +224,29 @@ while its owner is in the room, which is not noticed there today.
 | `kind` | Members | What |
 |---|---|---|
 | `room` | `edition`, `sort`, `name` | the beginning |
-| `member` | `card`, `proof` | who writes from this device |
+| `member` | `card`, `proof`, `device`? | who writes from this device, or from `device`, another one of the same person |
 | `message` | `text`, `reply`? | something said; `reply` is the hash of the event it answers |
 | `reaction` | `to`, `text`, `off`? | a sign at a message, one line of at most 64 bytes; `off` takes it back |
 | `file` | `name`, `media`, `size`, `parts`, `text` | a file; `parts` are the hashes of its pieces, which the relay keeps encrypted |
 
 - **Order.** All devices sort by the event's time (milliseconds, counter, device) and then by its hash. So all who hold the
   same events see the same room.
-- **Late.** An event that arrives late takes its place by its time, which can be above what somebody has read already.
+- **Late.** An event that arrives late takes its place by its time, which can be above what somebody has read already. A program that
+  shows messages as they come says so, and when it was written.
+- **Dated ahead.** An event dated more than 24 hours ahead of the device's own clock is held back: the device keeps it, and shows it
+  once its time is no further ahead than that. This holds for every event, whoever wrote it, and follows from its time alone, so all devices
+  with the same events show the same, as far as their clocks agree. The program names the device, how many events are held back, and until when.
+- **The clock.** A device dates what it writes after the latest event it shows, never after one that is held back. So it is drawn along by
+  a day at most.
 - **Twice.** The same event twice is one event.
 - **Gaps.** Each device numbers its events. If one is missing and a later one is here, the program says whose words are
-  incomplete, for as long as they are.
+  incomplete, for as long as they are. One that is held back is here, and leaves no gap.
 - **Missing.** An answer to an event that is not here is shown, and says so. A reaction waits for its message.
 - **Unknown.** An event of an unknown kind is shown by its `text`, if it has one. Every new kind should bring a `text`.
 - **Foreign words.** Names, texts and media types are somebody else's words. A program removes what would steer a terminal or
   turn the line around, and never takes a file's name as a path.
 
-**OPEN:** editing and deleting; receipts; a limit for the length of a message; telling the reader that something arrived late.
+**OPEN:** editing and deleting; receipts; a limit for the length of a message.
 
 ## What goes wrong
 
@@ -277,8 +293,13 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 | The relay shows different lists of members to different people | not noticed while they see only their own | OPEN |
 | The founder signs two beginnings | the room is disputed | tested |
 | A member dates an event back | it stands among older ones; nobody is told | tested |
-| A member's clock is ahead, by a year or to the last possible millisecond | **whatever the others write after they saw it carries that time too**; a counter still keeps the order | tested |
-| A member sets the last possible counter as well | **what is said from then on has no order any more**: it stands by hash | tested |
+| A member's clock is ahead by more than a day, by a year or to the last possible moment | what they wrote is held back and everybody is told whose it is and until when – from the last possible moment on, for good; the others go on writing with their own times | tested |
+| The time of something held back has come | it takes its place, and what is written after it stands after it | tested |
+| A member's clock is ahead by up to a day | **whatever the others write after they saw it carries that time too**; a counter still keeps the order | tested |
+| A device comes in and dates the event that says who it is far ahead | it is shown as unconfirmed, and with it that something is held back; writing goes on, as with a device that says nothing | read in the code, not tested |
+| A person writes on two devices, both without a network | both come in, and everybody sees the same person | tested |
+| A linked device is lost | the founder or an administrator removes it among their own; it gets nothing new and never had the key | tested |
+| Somebody else uses a link | **they are that person in the room** and read the past, until the device is removed; the one that made the link counts it as let in and shows it in the room | read in the code, not tested |
 | The relay withholds an event | nothing shows it until a later one of the same device arrives; then the gap is shown and stays. **The event is not fetched again**, even if the relay gives it out later | tested |
 | The relay withholds the newest events for good | nobody is told. Signed statements of what a device holds (KPR 0013, 3) could show it once three people are in a room; edition 0 does not use them | OPEN |
 | The relay hides from a member that somebody was removed | **that member goes on writing with the old key**, which the one who was removed has. Together with the relay they could read it; an honest relay gives them nothing | tested, but for the reading |
@@ -291,9 +312,11 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 
 - It has not been reviewed. Do not use it for anything that matters.
 - It does not encrypt what it keeps on the disk.
-- It fetches when told to (`sync`) and does not notify.
+- It does not notify. `sync` fetches once; `chat` asks the relay again and again while it runs, every 2 to 15 seconds, as the relay
+  does not call. Each time costs about 52 KB, also if there is nothing new: some 13 MB an hour while nobody writes.
 - It does not check that an address belongs to somebody.
-- It knows one device per person. Only the founder of a room has a way back into it if that is lost, and with a new key.
+- It has the person's key on one device alone. Only the founder of a room has a way back into it if that is lost, and with a new key.
+- It links another device for one room at a time, and that one does not know the contacts: they are taken there once more.
 - It does not hide from the relay which devices are in a room, and does nothing against spam or an overloaded relay.
 - It cannot leave a room, edit, delete, move or reach another network.
 
@@ -312,7 +335,7 @@ will change. What others' programs really do was not tried.
 |---|---|---|---|---|
 | What it is | card, room, events over one encrypted space | keys and encryption for a group | rooms between providers, encrypted with MLS | rooms shared by servers, with optional encryption |
 | Who puts events in order | every device, by the writers' times and the hash | changes of the group go in epochs, one after the other | the hub, by the time it accepted them; it could change the order (content, 3.4 and 4.2) | the servers: events form a graph, and [state resolution](https://spec.matrix.org/v1.20/rooms/v12/#state-resolution) settles conflicts |
-| A member's false clock | spoils the time of all | not its subject | changes nothing: the hub's time counts | the order follows from the graph; how programs show a false time was not looked at (**OPEN**) |
+| A member's false clock | more than a day ahead it is held back; up to a day it draws the others along; dated back it is not noticed | not its subject | changes nothing: the hub's time counts | the order follows from the graph; how programs show a false time was not looked at (**OPEN**) |
 | Who knows the members | the relay knows the devices | depends on its use; servers may learn them (RFC 9750, 8.4.3.2) | the hub keeps the list of participants (protocol, 4.3.1); in minimal metadata rooms only pseudonyms, but how their keys are managed is not written yet (6.1) | the servers in the room |
 | After a key is stolen: the past | the whole past can be read | closed, once old keys are deleted (RFC 9420, 16.6) | as MLS | readable as far back as the stolen state of a session goes ([partial forward secrecy](https://spec.matrix.org/v1.20/olm-megolm/megolm/#partial-forward-secrecy)) |
 | After a key is stolen: the future | readable until the device is removed | closed after an update of the one concerned | as MLS | readable until the next session; by default a new one begins after a week or 100 messages, and when somebody leaves ([rotation](https://spec.matrix.org/v1.20/client-server-api/#mmegolmv1aes-sha2)) |
@@ -328,8 +351,8 @@ will change. What others' programs really do was not tried.
   and pseudonyms. **OPEN:** which.
 - MIMI's content format already describes replies, reactions, edits, deletions and attachments. Before edition 1 it should
   be checked whether konversacio can take it over instead of its own events.
-- Times need a witness. MIMI takes the hub's, which the hub can falsify; edition 0 takes the writer's, which every member can. To be
-  checked: keep the writer's time, and let a device refuse what lies far ahead of its own clock.
+- Times need a witness. MIMI takes the hub's, which the hub can falsify; edition 0 takes the writer's, which every member can, and holds
+  back what lies far ahead of the reader's clock. **OPEN:** whether a day is too much, and what is dated back.
 - What is missing has to be asked for again, as Matrix does.
 - An invitation should be bound to a key, so that nobody else can use it. MIMI's consent is worth a look for who may invite whom.
 - The single relay is a weakness that MIMI's hub shares and Matrix does not have.

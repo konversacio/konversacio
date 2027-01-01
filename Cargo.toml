@@ -17,6 +17,7 @@ publish = false
 konversacio-core = { path = "crates/konversacio-core", version = "0.0.0" }
 konversacio-service = { path = "crates/konversacio-service", version = "0.0.0" }
 kernoid-blob = "0.13.3"
+kernoid-codec = { version = "0.13.3", features = ["der"] }
 kernoid-core = { version = "0.13.3", features = ["log"] }
 kernoid-crypt = "0.13.3"
 kernoid-relay = { version = "0.13.3", default-features = false, features = ["testing"] }

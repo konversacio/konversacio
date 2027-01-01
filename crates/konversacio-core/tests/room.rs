@@ -8,8 +8,9 @@ use kernoid_core::log::{Event, Hlc};
 use kernoid_crypt::pq::HybridKeys;
 use kernoid_crypt::signed::{Signed, device_of};
 use konversacio_core::DOMAIN;
+use konversacio_core::card::{Card, Content, belongs};
 use konversacio_core::contact::Contacts;
-use konversacio_core::room::{Body, Known, Message, Room, State};
+use konversacio_core::room::{Body, Known, Message, Room, Standing, State};
 use serde_json::{Value, json};
 
 const NOW_MS: u64 = 1_800_000_000_000;
@@ -27,9 +28,13 @@ fn begins(name: &str) -> Value {
 
 fn seen(founder: &HybridKeys, events: &[Signed]) -> Room {
     let founder = device_of(founder.verifying()).to_string();
-    let (room, contacts, invited) = (SpaceId::generate(NOW_MS), Contacts::default(), BTreeMap::new());
-    let me = HybridKeys::generate(DOMAIN).verifying().id();
-    Room::of(events, &Known { room: &room, founder: &founder, me, contacts: &contacts, invited: &invited })
+    seen_in(&SpaceId::generate(NOW_MS), &founder, events, &BTreeMap::new())
+}
+
+fn seen_in(room: &SpaceId, founder: &str, events: &[Signed], persons: &BTreeMap<String, String>) -> Room {
+    let (contacts, invited) = (Contacts::default(), BTreeMap::new());
+    let me = Some(HybridKeys::generate(DOMAIN).verifying().id());
+    Room::of(events, &Known { room, founder, me, persons, contacts: &contacts, invited: &invited })
 }
 
 fn text(message: &Message) -> &str {
@@ -60,4 +65,28 @@ fn what_is_dated_back_stands_among_the_old() {
     let room = seen(&ada, &[begin, question, answer, late]);
     let texts: Vec<_> = room.messages.iter().map(text).collect();
     assert_eq!(texts, ["I said so at once", "who was it?", "not me"]);
+}
+
+/// A device says whose another one is only if the list of members has both as the same person's, and with a proof.
+#[test]
+fn a_device_speaks_for_another_of_its_person_and_for_nobody_elses() {
+    let (person, laptop, phone) =
+        (HybridKeys::generate(DOMAIN), HybridKeys::generate(DOMAIN), HybridKeys::generate(DOMAIN));
+    let name = |keys: &HybridKeys| device_of(keys.verifying()).to_string();
+    let content = Content { address: "ada@example.org".into(), name: None, ways: vec![], until: NOW_MS / 1000 + 60 };
+    let card = Card::issue(&person, None, content, NOW_MS).unwrap();
+    let room = SpaceId::generate(NOW_MS);
+    let begin = says(&laptop, None, NOW_MS, &begins("Garden"));
+    let standing = |proof: &Value, persons: &[(&HybridKeys, &str)]| {
+        let speaks = json!({ "kind": "member", "card": card.to_value(), "proof": proof, "device": name(&phone) });
+        let events = [begin.clone(), says(&laptop, Some(&begin), NOW_MS + 1, &speaks)];
+        let persons = persons.iter().map(|(keys, person)| (name(keys), (*person).to_owned())).collect();
+        seen_in(&room, &name(&laptop), &events, &persons).members.get(&name(&phone)).map(|member| member.standing)
+    };
+    let proof = belongs(&person, &room, &name(&phone), NOW_MS).unwrap();
+    assert_eq!(standing(&proof, &[(&laptop, "ada"), (&phone, "ada")]), Some(Standing::Unknown));
+    assert_eq!(standing(&proof, &[(&laptop, "ada"), (&phone, "bob")]), None);
+    assert_eq!(standing(&proof, &[]), None);
+    let for_laptop = belongs(&person, &room, &name(&laptop), NOW_MS).unwrap();
+    assert_eq!(standing(&for_laptop, &[(&laptop, "ada"), (&phone, "ada")]), None);
 }
