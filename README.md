@@ -31,7 +31,7 @@ The apps are to live in [konversacio/apps](https://github.com/konversacio/apps),
 ## Trying it
 
 It takes a relay of [kernoid](https://github.com/kernoid/kernoid) ([CONTRIBUTING.md](CONTRIBUTING.md) says how to run one) and
-two folders that stand for two devices. `ada.card` and `bob.card` are handed over in any way, the invitation in a secret one.
+two folders that stand for two devices. `ada.card` and `bob.card` are handed over in any way, the invitation best in a secret one.
 
 ```sh
 cargo build
@@ -44,23 +44,24 @@ ada contact bob.card && bob contact ada.card
 
 ada found Garden --key <founding key>  # prints the room, and a secret code in case the device is lost
 ada invite <room> bob@example.net      # prints the invitation
-bob join <invitation>
+bob join <invitation>                  # prints a number; Bob tells it to Ada, over the telephone for instance
+ada confirm <room> <number>            # lets Bob in, and nobody else who has the invitation
 
 ada chat <room>                        # in one terminal
-bob chat <room>                        # in another: Ada's lets Bob in
+bob chat <room>                        # in another
 ```
 
 What is typed is sent, and what others write appears as it comes. Without a network `chat` waits, keeps what you write and goes on by itself.
-`/reply <message> <text>` answers, `/react <message> <sign>` sets a sign, `/quit` or Ctrl+D ends. `say`, `sync` and `read` do the
+`/reply <message> <text>` answers, `/react <message> <sign>` sets a sign, `/confirm <number>` lets in who asks, `/quit` or Ctrl+D ends. `say`, `sync` and `read` do the
 same step by step.
 
-Another device of yours is a folder in which no card was made. The link is a secret: whoever uses it reads the
-room. The other device shows a number; type it at the first one, and the device is yours.
+Another device of yours is a folder in which no card was made. It shows a number, too; type it at the first one, and the device
+comes in as yours.
 
 ```sh
 ada link <room>                        # prints the link
 target/debug/konversacio --dir ada-phone join <link>     # prints the number
-ada sync && ada confirm <room> <number>
+ada confirm <room> <number>
 target/debug/konversacio --dir ada-phone chat <room>
 ```
 

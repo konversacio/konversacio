@@ -79,7 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let since = Instant::now();
     bob.join(&invitation)?;
     from_bob.say("asking to join", since);
-    ada.sync(&room)?;
+    ada.confirm(&room, &bob.number(&room)?.expect("it waits"))?;
     let since = Instant::now();
     bob.sync(&room)?;
     from_bob.say(&format!("coming in, with {messages} messages to read"), since);

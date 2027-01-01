@@ -124,19 +124,36 @@ A room is one space with one stream of events.
   `belongs`, signed with the key on the card, that names the room and the device. The proof is worth nothing in another room
   or for another device. A device cannot change to another person.
 - **Another device of the same person.** The device with the person's key makes a link: an invitation for a device, not for a person. The other
-  device comes in with it when the first one synchronises. It does not get the key, so the first one speaks for it, with an event
+  device asks with it and comes in once its person has [confirmed](#letting-in) it at the first one. It does not get the key, so the first one speaks for it, with an event
   `member` that names it in `device` and brings a proof for it. Programs take such an event only if the space's list of members has
   both devices as the same person's. The linked device takes its card from there, and writes nothing before. It may write, but not
   manage the room, invite or sign a card, not even if its person founded the room.
-- **Coming in.** The founder or an administrator makes an invitation for one contact. It is a secret, good once and for 24 hours,
-  and goes to the contact over a way nobody else reads. The guest comes in when the one who invited them synchronises, and may
-  write, but not invite.
-- **Wrong guest.** The invitation itself does not know whom it is for. If somebody else uses it, the device
-  that made it notices by the card, says so and writes nothing more until they are removed. The others are not told. An invitation cannot be
-  withdrawn either: whoever was removed, by whichever administrator, can come back with one that was left over, and is then treated as a wrong
-  guest.
+- **Coming in.** The founder or an administrator makes an invitation for one contact, good once and for 24 hours. Whoever has it can ask to
+  come in, and nobody comes in by it alone: the one who made it has to [confirm](#letting-in) the guest. The guest may then write, but not invite.
+- **Wrong guest.** If the wrong one was confirmed all the same, the device that made the invitation notices by the card, says so and writes
+  nothing more until they are removed. It goes by the signed list of members, so it notices also if a synchronisation broke off. The others
+  are not told. The same holds for somebody who was removed, by whichever administrator, and comes back with an invitation that was left over.
 - **Removing.** The founder or an administrator removes somebody. The key of the room changes, and what is written from then on does not reach the one who was removed. What
   they have they keep.
+
+### Letting in
+
+An invitation and a link can reach somebody they were not meant for. So whoever made one is asked before it lets anybody in.
+
+1. The guest's device asks at the relay, with its keys. Its program shows a number: 24 digits in six groups, made of the SHA-256 of the whole
+   request. The first 16 bytes of the hash are read as one number, highest byte first, and its last 24 decimal digits are shown.
+2. The guest tells the number to the one who invited them, in a way in which the two recognise each other, such as the telephone, and not
+   over the way the invitation took.
+3. At the next synchronisation the one who invited is told that somebody asks, with which invitation, and how many do. Their program does not show the
+   numbers of those who ask: a number has to come from the guest.
+4. They type it. Their device lets in the one whose request has this number, and no other. The invitation is used up with that.
+
+Until then a device that asks reads nothing: the relay tells it only that it waits. Nobody is confirmed in a room that stands still, and
+an administrator who was dismissed confirms nobody. If the connection breaks off after the number was typed, the next
+synchronisation goes on with it.
+
+The number covers the keys that the room's keys are sealed to. Fewer digits would not do: whoever has the invitation could make requests until one
+has the same number. How the request and its hash are made is kernoid's (KPR 0012). **OPEN:** to write it down here before edition 1.
 
 ### Administrators
 
@@ -200,8 +217,8 @@ Once nobody is marked, the room goes on for everybody with the next `sync`. To g
 harm it anyway, by removing everybody; this way nobody goes on writing without knowing.
 
 Two things still happen in a room that stands still. What somebody wrote before they knew goes out with the synchronisation that
-tells them. And an invitation that was out already still lets its guest in, when whoever made it synchronises. **OPEN:** to hold
-both back; the space offers no way to do so yet.
+tells them. And a guest who was confirmed before comes in if only the connection was missing. An invitation that is out lets nobody in, as
+nobody is confirmed. **OPEN:** to hold back the two as well.
 
 Why the founder alone appoints: if administrators could appoint and dismiss each other, a single malicious one could dismiss all others, and the list would not
 show who is in the right. What a malicious administrator can do within the rule remains: let strangers in, who then read the past, and remove members.
@@ -275,18 +292,20 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 | Case | What happens | |
 |---|---|---|
 | Somebody appears with a known address and another key | the card is refused; in the room they are shown as another key | tested |
-| Somebody uses another's invitation | they are named and writing stops, **but they have read everything said before** | tested |
+| Somebody else asks with an invitation or a link | they wait and read nothing; the number decides who comes in, and then it is used up | tested |
+| The wrong one is confirmed | they are named and writing stops, also if the connection broke off while they came in, **but they have read everything said before** | tested |
+| The connection breaks off while somebody is let in | the next synchronisation goes on with it, and so does typing the number again | tested |
 | Somebody is removed | they keep the past and get nothing new; what they wrote offline before is lost to the others | tested |
 | The relay delivers something twice | it is there once | tested |
 | Somebody was offline | their events take their place by time | tested |
 | A member signs a second beginning of the room | it is ignored | tested |
 | Two administrators change the list of members at once | the relay takes the first and refuses the second | tested |
-| An administrator was dismissed while they invite or remove | the change is refused, and the invitation lets nobody in | tested |
+| An administrator was dismissed while they invite or remove | the change is refused, and they cannot confirm anybody | tested |
 | An administrator appoints somebody | every program names both, and the room stands still until the founder has settled it: dismissed, removed or forgiven | tested |
 | They take it back, or give up their own right | the room stands still all the same | tested |
 | Another administrator wants to remove somebody from a room that stands still | refused by their own program; the founder alone can | tested |
 | Somebody wrote before they knew that the room stands still | it goes out with the synchronisation that tells them | tested |
-| An invitation was still out when the room came to stand still | it lets its guest in | read in the code, not tested |
+| An invitation was still out when the room came to stand still | its guest waits and can be confirmed once the room goes on | tested |
 | The founder is gone without a code, and an administrator breaks the rule | **the room stands still for good**; the others begin a new one | follows from the rule, not tested |
 | An administrator puts the founder out, or takes their right | **the room has ended**: it can be read, but not written in | tested |
 | An administrator lets a stranger in | allowed by the rule; the stranger reads the past. Members who do not know the key see that, but are not stopped | not tested |
@@ -303,11 +322,11 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 | A device comes in and dates the event that says who it is far ahead | it is shown as unconfirmed, and with it that something is held back; writing goes on, as with a device that says nothing | read in the code, not tested |
 | A person writes on two devices, both without a network | both come in, and everybody sees the same person | tested |
 | A linked device is lost | the founder or an administrator removes it, and the person stays; it gets nothing new and never had the key | tested |
-| Somebody else uses a link | **they have read everything said before**, and read on until they are removed. They are not that person: the device that made the link asks for the number and does not speak for them, so the others see a device that says nothing of who it is | tested |
+| A device is in the room as the person's, and nobody confirmed it at the one with the key | the one with the key says so and does not speak for it; to the others it says nothing of who it is | read in the code, not tested |
 | The relay withholds an event | nothing shows it until a later one of the same device arrives; then the gap is shown and stays. **The event is not fetched again**, even if the relay gives it out later | tested |
 | The relay withholds the newest events for good | nobody is told. Signed statements of what a device holds (KPR 0013, 3) could show it once three people are in a room; edition 0 does not use them | OPEN |
 | The relay hides from a member that somebody was removed | **that member goes on writing with the old key**, which the one who was removed has. Together with the relay they could read it; an honest relay gives them nothing | tested, but for the reading |
-| Somebody who was removed uses an invitation that was left over | they come in and read the past; the device that made the invitation names them and stops writing, also if another administrator had removed them | tested |
+| Somebody who was removed asks with an invitation that was left over | they wait as everybody does. If they are confirmed, they read the past; the device that made the invitation names them and stops writing, also if another administrator had removed them | tested |
 | Somebody who was removed writes on with the relay's help | it can be passed off as written before the removal | read in KPR 0012, not tested |
 | A device is stolen | the thief reads the whole past and writes as its owner until the device is removed | not tested |
 | A person's key is stolen | the thief can sign new cards; nothing revokes the key | OPEN |
@@ -319,8 +338,9 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 - It does not notify. `sync` fetches once; `chat` asks the relay again and again while it runs, every 2 to 15 seconds, as the relay
   does not call. Each time costs 36 to 53 KB, also if there is nothing new, as the last entry and the last event come once more: 9 to 13 MB an
   hour while nobody writes.
-- It lets in whoever comes with a link, and asks only then: the person types the number that the other device shows, 24 digits of its
-  key's hash. Before that the first device does not speak for it.
+- It cannot withdraw an invitation. One that is out lets nobody in by itself, and ends after a day.
+- It does not bind an invitation to the contact's key: what tells the right guest is the number, and a person who types what the wrong one
+  told them lets that one in.
 - It does not check that an address belongs to somebody.
 - It has the person's key on one device alone. Only the founder of a room has a way back into it if that is lost, and with a new key.
 - It links another device for one room at a time, and that one does not know the contacts: they are taken there once more.
@@ -347,7 +367,7 @@ will change. What others' programs really do was not tried.
 | After a key is stolen: the past | the whole past can be read | closed, once old keys are deleted (RFC 9420, 16.6) | as MLS | readable as far back as the stolen state of a session goes ([partial forward secrecy](https://spec.matrix.org/v1.20/olm-megolm/megolm/#partial-forward-secrecy)) |
 | After a key is stolen: the future | readable until the device is removed | closed after an update of the one concerned | as MLS | readable until the next session; by default a new one begins after a week or 100 messages, and when somebody leaves ([rotation](https://spec.matrix.org/v1.20/client-server-api/#mmegolmv1aes-sha2)) |
 | What newcomers read | everything | nothing from before by itself | nothing, unless the room's policy lets members share it, with a limit in time (room policy, 6.6) | set by the [history visibility](https://spec.matrix.org/v1.20/client-server-api/#room-history-visibility), by default everything; in encrypted rooms the keys are marked as [shareable](https://spec.matrix.org/v1.20/client-server-api/#shareable-encryption-sessions) to match |
-| Coming in | a secret, not bound to a person | being added with a key package | being added, or by policy; [consent](https://www.ietf.org/archive/id/draft-ietf-mimi-protocol-07.txt) can be asked for first (protocol, 8); knocking and invitations are still missing (1.1), links to join are in the room policy (6.2) | public, invitation, knocking, or on a condition such as being in another room ([join rules](https://spec.matrix.org/v1.20/client-server-api/#mroomjoin_rules)) |
+| Coming in | a secret, and a number that whoever invited confirms | being added with a key package | being added, or by policy; [consent](https://www.ietf.org/archive/id/draft-ietf-mimi-protocol-07.txt) can be asked for first (protocol, 8); knocking and invitations are still missing (1.1), links to join are in the room policy (6.2) | public, invitation, knocking, or on a condition such as being in another room ([join rules](https://spec.matrix.org/v1.20/client-server-api/#mroomjoin_rules)) |
 | Somebody removed writes on | an honest relay refuses it; with the relay's help it can be passed off as written before the removal (KPR 0012, security considerations) | not possible in the new epoch | as MLS | servers accept the event but need not show it ([soft failure](https://spec.matrix.org/v1.20/server-server-api/#soft-failure)) |
 | Everybody has the same events | not assured; gaps in the chain of a device are shown | the members agree on the state of the group, not on every message | a hub can change the order; finding out takes confirmations (content, 4.2) | missing events can be [asked for again](https://spec.matrix.org/v1.20/server-server-api/#backfilling-and-retrieving-missing-events); Megolm itself [does not assure it](https://spec.matrix.org/v1.20/olm-megolm/megolm/#lack-of-transcript-consistency) |
 | If the server is gone | no new messages; the devices keep the past | not its subject | the hub orders and distributes, so the room stands still | the other servers go on |
@@ -361,7 +381,7 @@ will change. What others' programs really do was not tried.
 - Times need a witness. MIMI takes the hub's, which the hub can falsify; edition 0 takes the writer's, which every member can, and holds
   back what lies far ahead of the reader's clock. **OPEN:** whether a day is too much, and what is dated back.
 - What is missing has to be asked for again, as Matrix does.
-- An invitation should be bound to a key, so that nobody else can use it. MIMI's consent is worth a look for who may invite whom.
+- An invitation should be bound to a key, so that no number has to be compared. MIMI's consent is worth a look for who may invite whom.
 - The single relay is a weakness that MIMI's hub shares and Matrix does not have.
 
 ## Open for the maintainers

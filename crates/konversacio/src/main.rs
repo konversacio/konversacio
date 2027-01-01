@@ -69,12 +69,13 @@ kernoid_runtime::commands! {
         Appoint { room: String, who: String },
         /// Take that right back.
         Dismiss { room: String, who: String },
-        /// An invitation for a contact: a secret, good once and for a day.
+        /// An invitation for a contact, good once and for a day. It lets them in once you `confirm` the number they see.
         Invite { room: String, address: String },
-        /// A link for another device of yours, where you have no card yet: a secret, good once and for a day. Whoever uses it
-        /// reads this room.
+        /// A link for another device of yours, where you have no card yet, good once and for a day. It lets that device in once
+        /// you `confirm` the number it shows.
         Link { room: String },
-        /// Say that a device that came in with your link is yours, with the number it shows.
+        /// Let in who asks with your invitation or link, by the number their device shows. Take it from them in a way in which you
+        /// recognise them, such as the telephone, and not from where you sent the invitation.
         Confirm {
             room: String,
             #[arg(required)]
@@ -213,16 +214,14 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
         Command::Link { room } => format!("{}\n", device.link(&find(&room)?)?),
         Command::Confirm { room, number } => {
             device.confirm(&find(&room)?, &number.concat())?;
-            "confirmed: it is yours to everybody in the room\n".into()
+            "confirmed: they are in the room\n".into()
         }
         Command::Join { invitation } => {
             let room = device.join(&invitation)?;
-            let number = if device.is_unconfirmed()? {
-                format!("the number of this device, for `confirm` at your other one: {}\n", device.number(&room)?)
-            } else {
-                String::new()
-            };
-            format!("{room}\nwaiting: the device this came from has to synchronise, then you\n{number}")
+            let number = device.number(&room)?.ok_or_else(|| wrong("this device is in the room already"))?;
+            format!(
+                "{room}\nwaiting to be let in: whoever this came from has to `confirm` the number of this device. Tell it in a way in which they recognise you, such as the telephone: {number}\n"
+            )
         }
         Command::Rooms => {
             let (rooms, waiting) = device.rooms()?;
@@ -230,7 +229,10 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
             for room in rooms {
                 text += &format!("{room}  {}\n", line(&device.room(&room)?.name));
             }
-            waiting.iter().for_each(|room| text += &format!("{room}  (waiting to be let in)\n"));
+            for room in waiting {
+                let number = device.number(&room)?.unwrap_or_default();
+                text += &format!("{room}  (waiting to be let in; the number to confirm: {number})\n");
+            }
             text
         }
         Command::Sync { room } => {
@@ -242,6 +244,7 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
                         text += &format!("{room}  {} received, {} sent", report.received, report.sent);
                         for (count, what) in [
                             (report.queued, "still to send"),
+                            (report.asking.len(), "asking to come in"),
                             (report.added.len(), "let in"),
                             (report.not_let_in.len(), "not let in by the relay"),
                             (report.rejected.len(), "refused by the relay"),
@@ -258,7 +261,7 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
                             if matches!(view.room.state, State::Usurped | State::Founderless) {
                                 text += &format!("\n    {}", view.room.state);
                             }
-                            let more = view.unconfirmed().into_iter().chain(view.held_back());
+                            let more = view.waits().into_iter().chain(view.held_back());
                             more.for_each(|more| text += &format!("\n    {more}"));
                         }
                         text.push('\n');

@@ -19,7 +19,7 @@ use kernoid_spaces::transport::{Transport, default_transport};
 use konversacio_core::DOMAIN;
 use konversacio_core::contact::{Refused, Taken};
 use konversacio_core::room::{AHEAD_MS, Body, Payload, Room, Standing, State};
-use konversacio_service::{Device, Error, HeldBack};
+use konversacio_service::{Asking, Device, Error, HeldBack};
 use serde_json::{Value, json};
 
 /// A network that can be off, or deliver every request twice – and a relay that does not hand out everything.
@@ -33,9 +33,34 @@ struct Network {
     withheld: Mutex<BTreeSet<i64>>,
     /// The relay keeps to itself that the roster has changed.
     old_roster: AtomicBool,
+    /// What becomes of a change to the roster that is yet to come, counted from now.
+    breaks: Mutex<Option<(u32, Break)>>,
+}
+
+/// How a connection breaks off while the roster is changed. The relay has the change in both cases.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Break {
+    /// Before the answer arrives.
+    Before,
+    /// Right after it, and the network stays away.
+    After,
 }
 
 impl Network {
+    /// Whether the connection breaks off at this request.
+    fn breaks_at(&self, method: &str, url: &str) -> Option<Break> {
+        let mut breaks = self.breaks.lock().unwrap();
+        if method != "POST" || !url.ends_with("/roster") {
+            return None;
+        }
+        let (left, how) = breaks.take()?;
+        if left > 1 {
+            *breaks = Some((left - 1, how));
+            return None;
+        }
+        Some(how)
+    }
+
     /// What a relay that lies makes of its answer.
     fn answer(&self, url: &str, body: Vec<u8>) -> Vec<u8> {
         let Ok(mut answer) = serde_json::from_slice::<Value>(&body) else { return body };
@@ -79,7 +104,13 @@ impl Transport for Wire {
             // The answer got lost, and the sender's network tries again.
             self.1.send(method, url, headers, body.clone())?;
         }
+        let breaks = self.0.breaks_at(method, url);
         let (status, answer) = self.1.send(method, url, headers, body)?;
+        match breaks {
+            Some(Break::Before) => return Err("broke off".into()),
+            Some(Break::After) => self.0.off.store(true, Ordering::SeqCst),
+            None => {}
+        }
         Ok((status, if status == 200 { self.0.answer(url, answer) } else { answer }))
     }
 }
@@ -134,6 +165,11 @@ impl Person {
         self.device.say(room, text, None).unwrap()
     }
 
+    /// What this device shows while it waits.
+    fn number(&self, room: &SpaceId) -> String {
+        self.device.number(room).unwrap().expect("it waits")
+    }
+
     fn sees(&self, room: &SpaceId) -> Vec<String> {
         texts(&self.device.room(room).unwrap())
     }
@@ -169,7 +205,8 @@ fn two(relay: &str) -> (Person, Person, SpaceId) {
 fn comes(host: &mut Person, guest: &mut Person, room: &SpaceId, invited: &str) {
     let invitation = host.device.invite(room, invited).unwrap();
     assert_eq!(guest.device.join(&invitation).unwrap(), *room);
-    assert_eq!(host.device.sync(room).unwrap().added.len(), 1);
+    assert!(guest.device.sync(room).unwrap().waiting);
+    host.device.confirm(room, &guest.number(room)).unwrap();
     assert!(!guest.device.sync(room).unwrap().waiting);
     host.device.sync(room).unwrap();
 }
@@ -269,7 +306,7 @@ fn another_key_for_a_known_address_is_not_taken_and_shows_in_the_room() {
     let mut new_bob = Person::new("bob@example.net", &relay);
     let card = new_bob.device.card().unwrap();
     assert!(matches!(ada.device.take(card.clone(), false), Err(Error::Refused(Refused::OtherKey))));
-    // Somebody lets them in with an invitation meant for the one with the known key.
+    // Ada lets them in with an invitation meant for the one with the known key: she confirmed the wrong number.
     comes(&mut ada, &mut new_bob, &room, "bob@example.net");
     let seen = ada.device.room(&room).unwrap();
     let standings: Vec<_> = seen.members.values().map(|member| member.standing).collect();
@@ -291,7 +328,7 @@ fn who_uses_anothers_invitation_is_named_and_has_read_the_past() {
     let mut eve = Person::new("eve@example.com", &relay);
     comes(&mut ada, &mut eve, &room, "bob@example.net");
     assert_eq!(ada.standing(&room, "eve@example.com"), Standing::NotInvited);
-    // The draft names this as a gap: an invitation lets in whoever holds it.
+    // The draft names it: whoever was confirmed by mistake has read it.
     assert_eq!(eve.sees(&room), ["said before"]);
     assert!(matches!(ada.device.say(&room, "secret", None), Err(Error::Stranger(who)) if who == "eve@example.com"));
     ada.device.remove(&room, "eve@example.com").unwrap();
@@ -402,8 +439,7 @@ fn linked(person: &mut Person, room: &SpaceId) -> Person {
     let mut other = Person::blank();
     other.device.join(&person.device.link(room).unwrap()).unwrap();
     assert!(other.device.sync(room).unwrap().waiting);
-    assert_eq!(person.device.sync(room).unwrap().added.len(), 1);
-    person.device.confirm(room, &other.device.number(room).unwrap()).unwrap();
+    person.device.confirm(room, &other.number(room)).unwrap();
     other.device.sync(room).unwrap();
     other
 }
@@ -474,57 +510,174 @@ fn a_linked_device_has_neither_the_key_nor_the_right_to_manage() {
 
 /// A member who manages nothing has a second device, too.
 #[test]
-fn a_linked_device_writes_only_once_it_is_known_whose_it_is() {
+fn a_linked_device_comes_in_once_its_person_confirmed_it() {
     let (mut ada, mut bob, room) = two(&relay());
+    ada.says(&room, "said before");
     let mut tablet = Person::blank();
     tablet.device.join(&bob.device.link(&room).unwrap()).unwrap();
-    // Let in, but Bob has not said that it is his.
     bob.device.sync(&room).unwrap();
-    assert!(!tablet.device.sync(&room).unwrap().waiting);
-    assert!(tablet.device.say(&room, "who am I?", None).is_err());
+    assert!(tablet.device.sync(&room).unwrap().waiting);
+    assert_eq!(ada.device.present(&room).unwrap().len(), 2);
     bob.restart();
-    bob.device.sync(&room).unwrap();
-    assert_eq!(bob.device.unconfirmed(&room).unwrap(), [tablet.device.streams().device_id(&room).unwrap()]);
-    let number = tablet.device.number(&room).unwrap();
+    assert_eq!(bob.device.asking(&room).unwrap(), [Asking { address: None, devices: 1 }]);
+    let number = tablet.number(&room);
     assert_eq!(number.split(' ').map(str::len).collect::<Vec<_>>(), [4; 6]);
     bob.device.confirm(&room, &number.replace(' ', "")).unwrap();
-    assert!(bob.device.unconfirmed(&room).unwrap().is_empty());
+    assert!(bob.device.asking(&room).unwrap().is_empty() && bob.device.unconfirmed(&room).unwrap().is_empty());
     tablet.device.sync(&room).unwrap();
+    assert_eq!(tablet.device.number(&room).unwrap(), None);
     tablet.says(&room, "I am Bob's");
     ada.device.sync(&room).unwrap();
     let seen = ada.device.room(&room).unwrap();
-    assert_eq!(seen.members[&seen.messages[0].device].standing, Standing::Contact);
-    // The link is used up.
+    assert_eq!(seen.members[&seen.messages[1].device].standing, Standing::Contact);
     assert_eq!(ada.device.present(&room).unwrap().len(), 3);
 }
 
-/// Somebody else was faster with a link. The draft names the gap: they read until they are removed, but are nobody.
+/// Somebody else has the link or the invitation, too, and was faster: the number decides.
 #[test]
-fn whoever_uses_anothers_link_is_not_that_person() {
-    let (mut ada, mut bob, room) = two(&relay());
-    ada.says(&room, "said before");
-    let link = ada.device.link(&room).unwrap();
-    let (mut thief, mut phone) = (Person::blank(), Person::blank());
-    thief.device.join(&link).unwrap();
-    phone.device.join(&link).unwrap();
-    ada.device.sync(&room).unwrap();
-    thief.device.sync(&room).unwrap();
-    assert!(phone.device.sync(&room).unwrap().waiting);
-    assert_eq!(thief.sees(&room), ["said before"]);
-    // Ada types the number that her phone shows.
-    assert!(ada.device.confirm(&room, &phone.device.number(&room).unwrap()).is_err());
-    let text = json!({ "kind": "message", "text": "it is me, Ada" });
-    let stream = thief.device.streams().space_stream(&room).unwrap();
-    thief.device.streams().write_signed(&room, &stream, &text).unwrap();
+fn whoever_found_an_invitation_or_a_link_does_not_come_in() {
+    let relay = relay();
+    for links in [false, true] {
+        let (mut ada, _bob, room) = two(&relay);
+        ada.says(&room, "said before");
+        let cleo = Person::new("cleo@example.com", &relay);
+        ada.knows(&cleo);
+        let (mut right, mut thief) =
+            if links { (Person::blank(), Person::blank()) } else { (cleo, Person::new("eve@example.com", &relay)) };
+        let secret = if links { ada.device.link(&room) } else { ada.device.invite(&room, "cleo@example.com") }.unwrap();
+        thief.device.join(&secret).unwrap();
+        right.device.join(&secret).unwrap();
+        assert!(ada.device.sync(&room).unwrap().added.is_empty());
+        let address = (!links).then(|| "cleo@example.com".to_owned());
+        assert_eq!(ada.device.asking(&room).unwrap(), [Asking { address, devices: 2 }]);
+        assert!(matches!(ada.device.confirm(&room, "0000"), Err(Error::State(_))));
+
+        ada.device.confirm(&room, &right.number(&room)).unwrap();
+        assert!(!right.device.sync(&room).unwrap().waiting);
+        assert_eq!(right.sees(&room), ["said before"]);
+        // It was good once.
+        assert!(matches!(ada.device.confirm(&room, &thief.number(&room)), Err(Error::State(_))));
+        assert!(thief.device.sync(&room).unwrap().waiting);
+        assert!(ada.device.asking(&room).unwrap().is_empty());
+        assert_eq!(ada.device.present(&room).unwrap().len(), 3);
+        ada.says(&room, "on we go");
+    }
+}
+
+/// A break while somebody is let in: it goes on with the next synchronisation, or with the same number typed again.
+#[test]
+fn a_confirmed_device_is_its_persons_whatever_broke_off() {
+    for (how, again) in [(Break::Before, false), (Break::After, false), (Break::Before, true), (Break::After, true)] {
+        let (mut ada, mut bob, room) = two(&relay());
+        let mut phone = Person::blank();
+        phone.device.join(&ada.device.link(&room).unwrap()).unwrap();
+        let number = phone.number(&room);
+        *ada.network.breaks.lock().unwrap() = Some((1, how));
+        assert!(matches!(ada.device.confirm(&room, &number), Err(Error::Spaces(_))), "{how:?}");
+        ada.online(true);
+        ada.restart();
+        if again {
+            ada.device.confirm(&room, &number).unwrap();
+        } else {
+            ada.device.sync(&room).unwrap();
+        }
+        assert!(ada.device.unconfirmed(&room).unwrap().is_empty());
+        phone.device.sync(&room).unwrap();
+        phone.says(&room, "it is me");
+        bob.device.sync(&room).unwrap();
+        assert_eq!(bob.device.present(&room).unwrap().len(), 3);
+        let seen = bob.device.room(&room).unwrap();
+        assert_eq!(seen.members[&seen.messages[0].device].standing, Standing::Contact);
+    }
+}
+
+/// An invitation for Cleo, and Eve, who asks with it and whom Ada chooses by mistake. She is not let in yet.
+fn eve_is_chosen(ada: &mut Person, room: &SpaceId, relay: &str) -> Person {
+    let (cleo, mut eve) = (Person::new("cleo@example.com", relay), Person::new("eve@example.com", relay));
+    ada.knows(&cleo);
+    eve.device.join(&ada.device.invite(room, "cleo@example.com").unwrap()).unwrap();
+    let asking = ada.device.sync(room).unwrap().asking;
+    ada.device.streams().let_in(room, &asking[0].invitation, &asking[0].request).unwrap();
+    eve
+}
+
+/// Eve came in and shows her card; Ada is told that she is not Cleo, and says nothing more.
+fn is_warned(ada: &mut Person, eve: &mut Person, room: &SpaceId) {
+    assert!(!eve.device.sync(room).unwrap().waiting);
+    ada.device.sync(room).unwrap();
+    assert_eq!(ada.standing(room, "eve@example.com"), Standing::NotInvited);
+    assert!(matches!(ada.device.say(room, "secret", None), Err(Error::Stranger(who)) if who == "eve@example.com"));
+    // It stays known when she is gone.
+    ada.device.remove(room, "eve@example.com").unwrap();
+    assert_eq!(ada.standing(room, "eve@example.com"), Standing::NotInvited);
+    ada.says(room, "secret");
+}
+
+#[test]
+fn a_wrong_guest_is_named_although_the_connection_broke_off() {
+    for how in [Break::Before, Break::After] {
+        let relay = relay();
+        let (mut ada, _bob, room) = two(&relay);
+        let mut eve = eve_is_chosen(&mut ada, &room, &relay);
+        *ada.network.breaks.lock().unwrap() = Some((1, how));
+        assert!(matches!(ada.device.sync(&room), Err(Error::Spaces(_))), "{how:?}");
+        ada.online(true);
+        ada.restart();
+        is_warned(&mut ada, &mut eve, &room);
+    }
+}
+
+#[test]
+fn a_wrong_guest_is_named_although_the_answer_for_the_next_one_was_lost() {
+    let relay = relay();
+    let (mut ada, _bob, room) = two(&relay);
+    let mut eve = eve_is_chosen(&mut ada, &room, &relay);
+    // A second guest, chosen before the first is let in.
+    let mut dan = Person::new("dan@example.org", &relay);
+    ada.knows(&dan);
+    let invitation = ada.device.invite(&room, "dan@example.org").unwrap();
+    dan.device.join(&invitation).unwrap();
+    let id = kernoid_spaces::streams::invitation_id(&invitation).unwrap();
+    let request = dan.device.streams().asked_with(&room).unwrap().unwrap();
+    ada.device.streams().let_in(&room, &id, &request).unwrap();
+    *ada.network.breaks.lock().unwrap() = Some((2, Break::Before));
+    assert!(matches!(ada.device.sync(&room), Err(Error::Spaces(_))));
+    assert!(!dan.device.sync(&room).unwrap().waiting);
+    is_warned(&mut ada, &mut eve, &room);
+    assert_eq!(ada.standing(&room, "dan@example.org"), Standing::Contact);
+}
+
+/// The spaces below read on by themselves before some changes, and let in who was chosen: nobody gets a report of it.
+#[test]
+fn a_wrong_guest_is_named_who_came_in_without_a_report() {
+    let relay = relay();
+    let (mut ada, _bob, room) = two(&relay);
+    let mut eve = eve_is_chosen(&mut ada, &room, &relay);
+    ada.device.streams().read_on(&room).unwrap();
+    assert!(!eve.device.sync(&room).unwrap().waiting);
+    ada.device.streams().read_on(&room).unwrap();
+    // Without a synchronisation of konversacio's own in between.
+    assert!(matches!(ada.device.say(&room, "secret", None), Err(Error::Stranger(who)) if who == "eve@example.com"));
+    is_warned(&mut ada, &mut eve, &room);
+}
+
+#[test]
+fn nobody_is_let_in_while_the_room_stands_still() {
+    let relay = relay();
+    let (mut ada, mut bob, cleo, room) = three(&relay);
+    let mut dan = Person::new("dan@example.org", &relay);
+    ada.knows(&dan);
+    dan.device.join(&ada.device.invite(&room, "dan@example.org").unwrap()).unwrap();
+    ada.device.appoint(&room, "bob@example.net").unwrap();
     bob.device.sync(&room).unwrap();
-    let seen = bob.device.room(&room).unwrap();
-    assert_eq!(seen.members[&seen.messages[1].device].standing, Standing::Unconfirmed);
-    let waits = ada.device.unconfirmed(&room).unwrap();
-    assert_eq!(waits.len(), 1);
-    assert_eq!(waits[0].hex(), seen.messages[1].device);
-    ada.device.remove_device(&room, &waits[0].hex()).unwrap();
-    assert!(matches!(thief.device.sync(&room), Err(Error::Removed)));
-    assert!(ada.device.unconfirmed(&room).unwrap().is_empty());
+    bob.device.streams().set_permissions(&room, &cleo.person(&room), &MANAGES).unwrap();
+    let number = dan.number(&room);
+    assert!(matches!(ada.device.confirm(&room, &number), Err(Error::Room(State::Usurped))));
+    assert!(dan.device.sync(&room).unwrap().waiting);
+    ada.device.dismiss(&room, "cleo@example.com").unwrap();
+    ada.device.dismiss(&room, "bob@example.net").unwrap();
+    ada.device.confirm(&room, &number).unwrap();
+    assert!(!dan.device.sync(&room).unwrap().waiting);
 }
 
 #[test]
@@ -609,7 +762,7 @@ fn a_relay_can_hide_that_somebody_was_removed() {
     assert_eq!(bob.sees(&room), ["only for Ada", "Eve is gone"]);
 }
 
-/// An invitation cannot be withdrawn: one that was left over lets in whom it was made for even after they were removed.
+/// One that was left over can still be confirmed for whom it was made after they were removed.
 #[test]
 fn who_was_removed_comes_back_with_an_old_invitation_but_not_unnoticed() {
     let (mut ada, mut bob, room) = two(&relay());
@@ -619,7 +772,8 @@ fn who_was_removed_comes_back_with_an_old_invitation_but_not_unnoticed() {
     assert!(matches!(bob.device.sync(&room), Err(Error::Removed)));
     bob.device.streams().forget(&room).unwrap();
     bob.device.join(&left_over).unwrap();
-    ada.device.sync(&room).unwrap();
+    // Ada confirms him by mistake.
+    ada.device.confirm(&room, &bob.number(&room)).unwrap();
     bob.device.sync(&room).unwrap();
     ada.device.sync(&room).unwrap();
     assert_eq!(bob.sees(&room), ["Bob is gone"]);
@@ -699,7 +853,7 @@ fn an_appointed_administrator_manages_until_dismissed() {
     ada.device.dismiss(&room, "bob@example.net").unwrap();
     cleo.device.streams().forget(&room).unwrap();
     cleo.device.join(&pending).unwrap();
-    bob.device.sync(&room).unwrap();
+    assert!(matches!(bob.device.confirm(&room, &cleo.number(&room)), Err(Error::State(_))));
     assert!(cleo.device.sync(&room).unwrap().waiting);
     assert!(!bob.manages(&bob, &room));
     assert!(matches!(bob.device.remove(&room, "dan@example.org"), Err(Error::State(_))));
@@ -935,7 +1089,7 @@ fn a_left_over_invitation_shows_also_after_another_administrator_removed_the_gue
     bob.device.remove(&room, "cleo@example.com").unwrap();
     cleo.device.streams().forget(&room).unwrap();
     cleo.device.join(&left_over).unwrap();
-    ada.device.sync(&room).unwrap();
+    ada.device.confirm(&room, &cleo.number(&room)).unwrap();
     cleo.device.sync(&room).unwrap();
     ada.device.sync(&room).unwrap();
     assert!(matches!(ada.device.say(&room, "secret", None), Err(Error::Stranger(who)) if who == "cleo@example.com"));

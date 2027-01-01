@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -15,10 +16,10 @@ use kernoid_core::log::{ChainProblem, DeviceId, EventHash};
 use kernoid_core::{Sha256Hash, SpaceId, base64url, from_base64url, random};
 use kernoid_crypt::RecoveryCode;
 use kernoid_crypt::pq::HybridKeys;
-use kernoid_crypt::stream::{DeviceKeyId, Permission, PersonId, Roster};
+use kernoid_crypt::stream::{DeviceKeyId, Permission, PersonId, Roster, RosterRecord};
 use kernoid_spaces::SyncError;
 use kernoid_spaces::store::{Backend as _, Store, StoreError};
-use kernoid_spaces::streams::{Streams, StreamsReport, invitation_id};
+use kernoid_spaces::streams::{Inviting, Streams, StreamsReport, invitation_id};
 use kernoid_spaces::transport::{Transport, default_transport};
 use konversacio_core::DOMAIN;
 use konversacio_core::card::{Card, CardError, Content, Way, belongs, is_safe};
@@ -126,6 +127,15 @@ pub struct HeldBack {
     pub events: usize,
     /// When the last of them will be shown, in milliseconds since 1970.
     pub until_ms: u64,
+}
+
+/// Devices that ask to come into a room with the same invitation or link from here ([`Device::asking`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    /// The address of the contact the invitation is for; none for a link, which is for a device of the person at this one.
+    pub address: Option<String>,
+    /// How many: only one of them can be the right one.
+    pub devices: usize,
 }
 
 /// A person's konversacio on one device.
@@ -303,16 +313,31 @@ impl Device {
     /// Shows a newer card for the person's other devices, too.
     fn vouch(&mut self, room: &SpaceId, card: &Card) -> Result<(), Error> {
         for (other, shown) in self.others(room)? {
-            // One without a card waits for [`Device::confirm`]; one with another key is a device the person lost, or the one
-            // they came back from.
-            if shown.is_some_and(|shown| shown.person() == card.person() && shown.number() < card.number()) {
+            let speaks = match shown {
+                // One with another key is a device the person lost, or the one they came back from.
+                Some(shown) => shown.person() == card.person() && shown.number() < card.number(),
+                None => self.is_confirmed(room, &other)?,
+            };
+            if speaks {
                 self.speak_for(room, card, other)?;
             }
         }
         Ok(())
     }
 
-    /// The devices that came in with a link from the person at this one, who has not said yet that they are theirs.
+    /// The invitations and links from here with which somebody was let in by [`Device::confirm`], and the number of each.
+    fn confirmed(&self, room: &SpaceId) -> Result<BTreeMap<String, String>, Error> {
+        let Some(value) = self.setting(Some(room), "confirmed")? else { return Ok(BTreeMap::new()) };
+        serde_json::from_value(value).map_err(|e| state(format!("who was confirmed: {e}")))
+    }
+
+    /// Whether a device in the room came in from here with a number that the person typed.
+    fn is_confirmed(&self, room: &SpaceId, device: &DeviceKeyId) -> Result<bool, Error> {
+        let confirmed = self.confirmed(room)?;
+        Ok(self.streams.came_with(room, device)?.is_some_and(|id| confirmed.contains_key(&id.hex())))
+    }
+
+    /// The devices in the room as the person at this one's that nobody here said are theirs: another device of theirs let them in.
     pub fn unconfirmed(&self, room: &SpaceId) -> Result<Vec<DeviceKeyId>, Error> {
         if self.streams.store().setting(None, "seed")?.is_none() {
             return Ok(Vec::new());
@@ -320,29 +345,71 @@ impl Device {
         Ok(self.others(room)?.into_iter().filter(|(_, card)| card.is_none()).map(|(other, _)| other).collect())
     }
 
-    /// The number of this device in a room, which the person types at their other one ([`Device::confirm`]).
-    pub fn number(&self, room: &SpaceId) -> Result<String, Error> {
-        Ok(number(&self.streams.device_id(room)?))
+    /// The number this device asked to come into a room with, while it waits: whoever invited it types it
+    /// ([`Device::confirm`]). None once it is in.
+    pub fn number(&self, room: &SpaceId) -> Result<Option<String>, Error> {
+        Ok(self.streams.asked_with(room)?.map(|request| number(&request)))
     }
 
-    /// Whether this device waits for the person to confirm it.
+    /// Whether this device does not know yet whose it is: the one that linked it has not said so.
     pub fn is_unconfirmed(&self) -> Result<bool, Error> {
         Ok(self.own()?.is_none())
     }
 
-    /// Says that the device with this number is the person's; the number is read from that device. Until then it is nobody's to
-    /// the others in the room, **but it is in the room and reads**: one that is not the person's has to be removed.
+    /// Who asked to come in with an invitation or a link from here, as of the last synchronisation. Nobody is let in before
+    /// [`Device::confirm`], and until then they read nothing.
+    pub fn asking(&self, room: &SpaceId) -> Result<Vec<Asking>, Error> {
+        let (asking, made, contacts) = (self.asked(room)?, self.invitations(room)?, self.contacts()?);
+        let address = |person: &Sha256Hash| {
+            let contact = contacts.iter().find(|card| card.person() == *person);
+            contact.map_or_else(|| person.hex(), |card| card.address().to_owned())
+        };
+        let tell = |(id, devices)| Asking { address: made.get(&id).map(|(person, _)| address(person)), devices };
+        Ok(asking.into_iter().map(tell).collect())
+    }
+
+    /// The invitations somebody asks with, and how many do.
+    fn asked(&self, room: &SpaceId) -> Result<BTreeMap<String, usize>, Error> {
+        let Some(value) = self.setting(Some(room), "asking")? else { return Ok(BTreeMap::new()) };
+        serde_json::from_value(value).map_err(|e| state(format!("who asks: {e}")))
+    }
+
+    /// Lets in the device with this number, which asks with an invitation or a link from here, and no other. The number is read from
+    /// that device and comes over a way in which the two people recognise each other, not with the invitation. With a link the
+    /// device is this person's from then on. After a break the next synchronisation goes on with it.
     pub fn confirm(&mut self, room: &SpaceId, typed: &str) -> Result<(), Error> {
-        self.sync(room)?;
-        let card = self.card()?;
         self.keys()?;
         let typed: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
-        for other in self.unconfirmed(room)? {
-            if number(&other).replace(' ', "") == typed {
-                return self.speak_for(room, &card, other);
+        let report = self.sync(room)?;
+        let asks = report.asking.iter().find(|asks| number(&asks.request).replace(' ', "") == typed);
+        let mut confirmed = self.confirmed(room)?;
+        let invitation = if let Some(asks) = asks {
+            self.writable(room)?;
+            let id = asks.invitation.hex();
+            if self.invitations(room)?.contains_key(&id) {
+                self.managing(room)?;
+            }
+            // First of all: whatever breaks off then, a device that is in is known to be the right one.
+            confirmed.insert(id.clone(), typed);
+            self.set(Some(room), "confirmed", &serde_json::to_value(confirmed).expect("JSON"))?;
+            self.streams.let_in(room, &asks.invitation, &asks.request)?;
+            let mut asking = self.asked(room)?;
+            asking.remove(&id);
+            self.set(Some(room), "asking", &serde_json::to_value(asking).expect("JSON"))?;
+            self.sync(room)?;
+            id
+        } else {
+            let before = confirmed.into_iter().find(|(_, number)| *number == typed).map(|(id, _)| id);
+            before.ok_or_else(|| {
+                state("nobody who asks has this number: if somebody asks all the same, it is not who you think")
+            })?
+        };
+        for device in self.streams.roster(room)?.added_by(&self.streams.device_id(room)?) {
+            if self.streams.came_with(room, &device)?.is_some_and(|id| id.hex() == invitation) {
+                return Ok(());
             }
         }
-        Err(state("no device that waits has this number: if one waits all the same, it is not yours"))
+        Err(state("confirmed, but the room did not take them in: they have to ask with a new invitation"))
     }
 
     /// On a device without the person's key: takes the card that the one with the key showed for it.
@@ -359,17 +426,22 @@ impl Device {
     }
 
     /// A link for another device of the same person, good once and for a day: [`Device::join`] takes it on a device that has no
-    /// card. It is a secret as an invitation is: whoever uses it comes in and reads. They are this person only after
-    /// [`Device::confirm`].
+    /// card. It lets nobody in by itself: [`Device::confirm`] does.
     pub fn link(&mut self, room: &SpaceId) -> Result<String, Error> {
         self.writable(room)?;
         self.keys()?;
         // It may write and not manage, also if this one may: a device that is lost does less harm.
-        Ok(self.streams.invite(room, false)?)
+        self.invitation(room, false)
     }
 
-    /// An invitation for a contact, good once and for a day. It is a secret: whoever has it comes in and reads all that
-    /// was said, so it goes to them over a way nobody else reads. If somebody else uses it, [`Device::room`] says so.
+    /// An invitation that asks before it lets somebody in, who may write then.
+    fn invitation(&self, room: &SpaceId, new_person: bool) -> Result<String, Error> {
+        let permissions = vec![Permission::Write];
+        Ok(self.streams.invite_as(room, &Inviting { new_person, permissions, asks: true, ..Inviting::default() })?)
+    }
+
+    /// An invitation for a contact, good once and for a day. Whoever has it can ask to come in, and nobody is let in before
+    /// [`Device::confirm`]. If it was somebody else all the same, [`Device::room`] says so by their card.
     pub fn invite(&mut self, room: &SpaceId, address: &str) -> Result<String, Error> {
         self.writable(room)?;
         self.managing(room)?;
@@ -379,7 +451,7 @@ impl Device {
             return Err(CardError::Expired.into());
         }
         agree(&Sort::Team, &self.card()?, contact)?;
-        let text = self.streams.invite(room, true)?;
+        let text = self.invitation(room, true)?;
         let id = invitation_id(&text).ok_or_else(|| state("the invitation cannot be read"))?;
         let mut made = self.invitations(room)?;
         made.insert(id.hex(), (contact.person(), self.streams.roster(room)?.records().len()));
@@ -394,13 +466,36 @@ impl Device {
     }
 
     /// The devices that came in with an invitation from here and whom it was for; none if that one was removed after it was
-    /// made, by whomever.
-    fn came(&self, room: &SpaceId) -> Result<BTreeMap<String, Option<Sha256Hash>>, Error> {
+    /// made, by whomever. The list of members says who came, so it holds whatever became of the synchronisation that let them in.
+    fn came(&self, room: &SpaceId, roster: &Roster) -> Result<BTreeMap<String, Option<Sha256Hash>>, Error> {
+        let mut came = self.came_before(room)?;
+        let made = self.invitations(room)?;
+        if made.is_empty() {
+            return Ok(came);
+        }
+        for device in roster.added_by(&self.streams.device_id(room)?) {
+            if came.contains_key(&device.hex()) {
+                continue;
+            }
+            let with = self.streams.came_with(room, &device)?.map(|id| id.hex());
+            let Some((person, since)) = with.and_then(|id| made.get(&id)) else { continue };
+            let adds = |record: &RosterRecord| record.add_devices.iter().any(|added| added.id == device);
+            let until = roster.records().iter().position(adds).unwrap_or(roster.records().len());
+            let seen = self.see(room, roster, &BTreeMap::new())?;
+            let gone = persons_removed(roster, &seen, *since..until).contains(person);
+            came.insert(device.hex(), (!gone).then_some(*person));
+        }
+        Ok(came)
+    }
+
+    /// What was noted of it: it stays known of those who are no longer in the room.
+    fn came_before(&self, room: &SpaceId) -> Result<BTreeMap<String, Option<Sha256Hash>>, Error> {
         let Some(value) = self.setting(Some(room), "came")? else { return Ok(BTreeMap::new()) };
         serde_json::from_value(value).map_err(|e| state(format!("who came in: {e}")))
     }
 
-    /// Asks to come into a room. It is there once the one who invited has synchronised, then this device.
+    /// Asks to come into a room. It is there once the one who invited has confirmed the [`Device::number`] of this device, and this
+    /// device has synchronised.
     pub fn join(&mut self, invitation: &str) -> Result<SpaceId, Error> {
         if !is_link(invitation) {
             self.card()?;
@@ -418,23 +513,20 @@ impl Device {
         Ok((self.streams.spaces()?, self.streams.waiting()?))
     }
 
-    /// Sends what waits, lets in who was invited, and fetches what others wrote.
+    /// Sends what waits, lets in who was confirmed, and fetches what others wrote.
     pub fn sync(&mut self, room: &SpaceId) -> Result<StreamsReport, Error> {
         let mut report = self.streams.sync(room)?;
-        if !report.added.is_empty() {
-            let (made, mut came) = (self.invitations(room)?, self.came(room)?);
-            let (seen, roster) = (self.room(room)?, self.streams.roster(room)?);
-            for device in &report.added {
-                let with = self.streams.came_with(room, device)?.map(|id| id.hex());
-                if let Some((person, since)) = with.and_then(|id| made.get(&id)) {
-                    let gone = persons_removed(&roster, &seen, *since).contains(person);
-                    came.insert(device.hex(), (!gone).then_some(*person));
-                }
-            }
-            self.set(Some(room), "came", &serde_json::to_value(came).expect("JSON"))?;
-        }
         if report.waiting {
             return Ok(report);
+        }
+        let came = self.came(room, &self.streams.roster(room)?)?;
+        if came != self.came_before(room)? {
+            self.set(Some(room), "came", &serde_json::to_value(came).expect("JSON"))?;
+        }
+        let mut asking = BTreeMap::new();
+        report.asking.iter().for_each(|asks| *asking.entry(asks.invitation.hex()).or_insert(0) += 1);
+        if asking != self.asked(room)? {
+            self.set(Some(room), "asking", &serde_json::to_value(asking).expect("JSON"))?;
         }
         if self.streams.store().setting(None, "seed")?.is_none() {
             self.adopt(room)?;
@@ -456,17 +548,27 @@ impl Device {
 
     /// The room as this device sees it.
     pub fn room(&self, room: &SpaceId) -> Result<Room, Error> {
-        let stream = self.streams.space_stream(room)?;
         let roster = self.streams.roster(room)?;
+        self.see(room, &roster, &self.came(room, &roster)?)
+    }
+
+    /// The same with this list of members, and these who came in with an invitation from here.
+    fn see(
+        &self,
+        room: &SpaceId,
+        roster: &Roster,
+        invited: &BTreeMap<String, Option<Sha256Hash>>,
+    ) -> Result<Room, Error> {
+        let stream = self.streams.space_stream(room)?;
         let founder = roster.records().first().ok_or_else(|| state("the room has not arrived yet"))?.author.hex();
-        let (contacts, invited) = (self.contacts()?, self.came(room)?);
+        let contacts = self.contacts()?;
         let me = self.own()?.map(|card| card.person());
         let listed = roster.records().iter().flat_map(|record| &record.add_devices);
         let persons = listed.map(|device| (device.id.hex(), device.person.to_string())).collect();
-        let known = Known { room, founder: &founder, me, persons: &persons, contacts: &contacts, invited: &invited };
+        let known = Known { room, founder: &founder, me, persons: &persons, contacts: &contacts, invited };
         let mut seen = Room::of(&self.streams.signed_events(room, &stream)?, &known);
         if seen.state == State::Open {
-            let rights = rights(&roster)?;
+            let rights = rights(roster)?;
             if rights.founder_out {
                 seen.state = State::Founderless;
             } else if !rights.offenders.is_empty() {
@@ -753,10 +855,10 @@ fn is_link(invitation: &str) -> bool {
     invitation.split_once('#').is_some_and(|(_, rest)| rest.split('.').nth(2) == Some("d"))
 }
 
-/// The number of a device: 24 digits of the hash of its key. Fewer would not do: who knows the number of somebody's device
-/// could make keys until one has the same.
-fn number(device: &DeviceKeyId) -> String {
-    let hash = device.0;
+/// The number of a device that asks: 24 digits of the hash of its request, with all keys in it. Fewer would not do: who knows the
+/// number of somebody's device could make requests until one has the same.
+fn number(request: &Sha256Hash) -> String {
+    let hash = request.0;
     let high = hash[..16].iter().fold(0u128, |number, byte| number << 8 | u128::from(*byte));
     let digits = format!("{:024}", high % 10u128.pow(24));
     let groups: Vec<_> = (0..6).map(|group| &digits[group * 4..group * 4 + 4]).collect();
@@ -772,10 +874,11 @@ fn rights(roster: &Roster) -> Result<Rights, Error> {
     Rights::of(roster).ok_or_else(|| state("the room has not arrived yet"))
 }
 
-/// The keys on the cards of those who were removed since the list of members had `since` records.
-fn persons_removed(roster: &Roster, seen: &Room, since: usize) -> BTreeSet<Sha256Hash> {
+/// The keys on the cards of those whom these records of the list of members removed.
+fn persons_removed(roster: &Roster, seen: &Room, by: Range<usize>) -> BTreeSet<Sha256Hash> {
     let records = roster.records();
-    let removed: BTreeSet<_> = records.iter().skip(since).flat_map(|record| &record.remove_persons).collect();
+    let removed: BTreeSet<_> =
+        records.get(by).unwrap_or_default().iter().flat_map(|record| &record.remove_persons).collect();
     records
         .iter()
         .flat_map(|record| &record.add_devices)

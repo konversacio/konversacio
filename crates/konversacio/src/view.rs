@@ -7,7 +7,7 @@ use kernoid_codec::time::Time;
 use kernoid_core::SpaceId;
 use kernoid_core::log::EventHash;
 use konversacio_core::room::{Body, Message, Room, Standing, State};
-use konversacio_service::{Device, Error, HeldBack};
+use konversacio_service::{Asking, Device, Error, HeldBack};
 
 /// Somebody else's words for a terminal: without what would steer it or turn the text around.
 pub fn plain(text: &str) -> String {
@@ -44,10 +44,12 @@ pub struct View {
     founded: bool,
     incomplete: BTreeSet<String>,
     held: Vec<HeldBack>,
-    /// Devices that came in with a link of the person at this one, and are not confirmed.
+    /// Who asks to come in with an invitation or a link from here.
+    asking: Vec<Asking>,
+    /// Devices in the room as this person's that nobody here confirmed.
     unconfirmed: Vec<String>,
-    /// The number of this device, while it waits to be confirmed.
-    number: Option<String>,
+    /// Whether this device does not know yet whose it is.
+    nobodys: bool,
 }
 
 impl View {
@@ -63,7 +65,8 @@ impl View {
             incomplete: device.incomplete(id)?,
             held: device.held_back(id)?,
             unconfirmed: device.unconfirmed(id)?.iter().map(|other| other.hex()).collect(),
-            number: if device.is_unconfirmed()? { Some(device.number(id)?) } else { None },
+            asking: device.asking(id)?,
+            nobodys: device.is_unconfirmed()?,
         })
     }
 
@@ -119,15 +122,33 @@ impl View {
         self.held.iter().map(tell).collect()
     }
 
-    /// Devices of one person that wait for a word from that person: here, or at the other device.
-    pub fn unconfirmed(&self) -> Vec<String> {
-        let mine = |number: &String| format!("this device waits for `confirm` at your other one; its number: {number}");
-        let theirs = |device: &String| {
+    /// Who waits for a word from the person here, or from their other device.
+    pub fn waits(&self) -> Vec<String> {
+        let asks = |asking: &Asking| {
+            let (who, whose) = match &asking.address {
+                Some(address) => (format!("the invitation for {}", line(address)), "they see"),
+                None => ("the link for a device of yours".to_owned(), "it shows"),
+            };
+            let several = match asking.devices {
+                1 => String::new(),
+                devices => format!(" {devices} DEVICES ASK, and at most one is the right one."),
+            };
             format!(
-                "A DEVICE CAME IN WITH YOUR LINK and reads this room. Is it yours? `confirm` it with the number it shows; if not, whoever manages the room has to take it out: `remove-device` {device}"
+                "SOMEBODY ASKS TO COME IN with {who}.{several} `confirm` the number {whose}, if they told you in a way in which you recognise them; nobody is let in before"
             )
         };
-        self.number.iter().map(mine).chain(self.unconfirmed.iter().map(theirs)).collect()
+        let other = |device: &String| {
+            format!(
+                "A DEVICE IS IN THE ROOM AS YOURS that you did not confirm here. If it is not yours, whoever manages the room has to take it out: `remove-device` {device}"
+            )
+        };
+        let mut waits = Vec::new();
+        if self.nobodys {
+            waits.push("this device waits for your other one to say whose it is: synchronise there".to_owned());
+        }
+        waits.extend(self.asking.iter().map(asks));
+        waits.extend(self.unconfirmed.iter().map(other));
+        waits
     }
 
     /// What whoever reads the room has to know about it.
@@ -143,7 +164,7 @@ impl View {
         notices.extend(
             self.incomplete.iter().map(|device| format!("SOMETHING IS MISSING of what {} wrote", self.who(device))),
         );
-        notices.extend(self.unconfirmed());
+        notices.extend(self.waits());
         notices.extend(self.held_back());
         notices
     }

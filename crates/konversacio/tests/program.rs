@@ -22,9 +22,18 @@ fn two_devices_talk_through_a_relay_although_one_line_is_cut_for_a_while() {
     let code = code.rsplit_once(": ").unwrap().1;
     // Bob's line to the same relay: an invitation names the relay as whoever invites reaches it.
     let invitation = run(ada, &["invite", room, "bob@example.net"]).replace(&relay, &for_bob);
-    run(bob, &["join", invitation.trim()]);
-    assert!(run(bob, &["rooms"]).contains("waiting"));
-    run(ada, &["sync"]);
+    let joined = run(bob, &["join", invitation.trim()]);
+    let number = joined.trim().rsplit_once(": ").unwrap().1;
+    assert!(run(bob, &["rooms"]).contains(&format!("waiting to be let in; the number to confirm: {number}")));
+    let asks = run(ada, &["sync"]);
+    assert!(asks.contains("1 asking to come in"), "{asks}");
+    assert!(
+        asks.contains("SOMEBODY ASKS TO COME IN with the invitation for bob@example.net") && !asks.contains(number)
+    );
+    assert!(run(ada, &["read", room]).contains("SOMEBODY ASKS TO COME IN"));
+    assert!(try_run(ada, &["confirm", room, "1234"]).unwrap_err().contains("nobody who asks has this number"));
+    run(ada, &["confirm", room, number]);
+    assert!(!run(ada, &["read", room]).contains("SOMEBODY ASKS"));
     run(bob, &["sync"]);
     run(ada, &["say", room, "hello"]);
     run(bob, &["sync"]);

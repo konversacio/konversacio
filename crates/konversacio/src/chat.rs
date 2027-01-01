@@ -126,7 +126,10 @@ impl Chat<'_> {
         }
         if report.waiting {
             if !std::mem::replace(&mut self.waiting, true) {
-                self.note("waiting to be let in: the device the invitation came from has to synchronise")?;
+                let number = self.device.number(self.id)?.unwrap_or_default();
+                self.note(&format!(
+                    "waiting to be let in: whoever the invitation came from has to `confirm` the number of this device: {number}"
+                ))?;
             }
             return Ok(false);
         }
