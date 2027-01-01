@@ -212,8 +212,12 @@ leaves or is removed by another program that does not keep to it – nobody is m
 
 A false clock is no breach: what it dates too far ahead is [held back](#events), and the room goes on.
 
-**OPEN**, for a person's devices: a link is for one room, and the contacts do not come with it; whoever does not manage the room cannot
-remove a device of their own that is lost: they ask the founder or an administrator, who has to make sure that it is not the thief who asks.
+**A lost device of one's own** (decided, not in the prototype): a device may remove the devices of the same person that it added, and
+those that these added. So the device that made a link removes the one that came with it, and never the other way round; who added whom stands signed in
+the list of members. The relay and every device of the room have to know this rule, which the spaces below do not have yet. Until then whoever
+does not manage the room asks the founder or an administrator, who has to make sure that it is not the thief who asks.
+
+**OPEN**, for a person's devices: a link is for one room, and the contacts do not come with it.
 
 **OPEN**, for the room as a whole: leaving; renaming; how the others
 learn of a wrong guest; how to treat a device that never proves whose it is – today it is shown as unconfirmed, and writing goes on; a card that expires
