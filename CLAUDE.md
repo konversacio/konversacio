@@ -35,7 +35,7 @@ here, one point per rule with its reason.
 
 ## Licences
 
-- `konversacio-core` and `konversacio-service`: **MIT**. **OPEN:** to be confirmed by the maintainers.
+- `konversacio-core` and `konversacio-service`: **MIT**.
 - Everything else: **AGPL-3.0-or-later**, an SPDX header in every own source file; REUSE checked in CI.
 - The documentation's text (`docs/**/*.md`) is **CC BY 4.0**.
 - `docs/assets/`
