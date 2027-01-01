@@ -149,7 +149,8 @@ pub enum State {
     Unopened,
     /// The founder signed two different first events: what others see is not what this device sees.
     Disputed,
-    /// Somebody broke the rule of who appoints administrators, or was never appointed: the founder has to settle it.
+    /// An administrator did what only the founder may, or somebody manages the room who was never appointed: it stands
+    /// still until the founder has settled it.
     Usurped,
     /// The founder was put out of the room or lost their rights in it: nobody can settle anything here any more.
     Founderless,
@@ -165,8 +166,10 @@ impl fmt::Display for State {
             Self::Open => write!(f, "open"),
             Self::Unopened => write!(f, "the room's first event has not arrived"),
             Self::Disputed => write!(f, "the founder signed two different beginnings of this room"),
-            Self::Usurped => write!(f, "somebody took a right only the founder gives: the founder has to settle it"),
-            Self::Founderless => write!(f, "the founder was put out of this room: begin a new one"),
+            Self::Usurped => {
+                write!(f, "stopped: somebody did what only the founder may, and the founder has to settle it")
+            }
+            Self::Founderless => write!(f, "ended: the founder was put out of this room, begin a new one"),
             Self::Edition(edition) => write!(f, "the room follows edition {edition}, which this program does not know"),
             Self::Sort(sort) => write!(f, "a room of the kind {sort:?}, which this program does not know"),
         }

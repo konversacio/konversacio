@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use konversacio_core::card::Card;
 use konversacio_core::contact::Taken;
-use konversacio_core::room::{Body, Message, Room, Standing};
+use konversacio_core::room::{Body, Message, Room, Standing, State};
 use konversacio_service::{Device, Error};
 
 kernoid_runtime::commands! {
@@ -233,6 +233,12 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
                                 text += &format!(", {count} {what}");
                             }
                         }
+                        if !report.waiting {
+                            let state = device.room(&room)?.state;
+                            if matches!(state, State::Usurped | State::Founderless) {
+                                text += &format!("\n    {state}");
+                            }
+                        }
                         text.push('\n');
                     }
                     // One room that fails keeps no other from being synchronised.
@@ -330,6 +336,13 @@ fn read(device: &Device, id: &kernoid_core::SpaceId) -> Result<String, Error> {
     };
     let here: Vec<_> = present.iter().map(|device| format!("{}{}", who(device), role(device))).collect();
     text += &format!("in the room: {}\n", here.join(", "));
+    if room.state == State::Usurped {
+        text += if rights.founder == device.person(id)? {
+            "nobody writes until you have settled it: `dismiss`, `remove` or `appoint` everybody marked as having broken the rules\n"
+        } else {
+            "nobody writes until the founder has settled it: tell them in another way\n"
+        };
+    }
     for device in device.incomplete(id)? {
         text += &format!("SOMETHING IS MISSING of what {} wrote\n", who(&device));
     }

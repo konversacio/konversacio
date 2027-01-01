@@ -382,11 +382,15 @@ impl Device {
         Err(state("only the founder may do this"))
     }
 
-    /// Makes a contact in the room an administrator: they may invite, and remove whoever is none.
+    /// Makes a contact in the room an administrator: they may invite, and remove whoever is none. In a room that stands still
+    /// this forgives somebody who broke the rule.
     pub fn appoint(&mut self, room: &SpaceId, who: &str) -> Result<(), Error> {
         self.sync(room)?;
         self.founding(room)?;
-        let seen = self.writable(room)?;
+        let mut seen = self.room(room)?;
+        if seen.state != State::Usurped {
+            seen = self.writable(room)?;
+        }
         let mut persons = BTreeSet::new();
         for (device, person) in self.named(room, &seen, who)? {
             // Whoever gets a right must be who the founder thinks: an address alone is only what a card says.
@@ -402,7 +406,7 @@ impl Device {
     }
 
     /// Takes the right to manage the room from somebody; they stay a member, and what they did stays done. Invitations they
-    /// made before let nobody in any more.
+    /// made before let nobody in any more. If they broke the rule, this settles it, also when they gave the right back.
     pub fn dismiss(&mut self, room: &SpaceId, who: &str) -> Result<(), Error> {
         self.sync(room)?;
         let rights = self.founding(room)?;
@@ -526,7 +530,8 @@ impl Device {
     }
 
     /// Removes somebody from the room, by address or by a device's hash, with all their devices: nothing said from then
-    /// on reaches them. What they have they keep. An administrator is removed by the founder alone.
+    /// on reaches them. What they have they keep. An administrator is removed by the founder alone, and so is everybody
+    /// while the room stands still.
     ///
     /// The hash of another device of the person at this one removes that device: it was lost or stolen.
     pub fn remove(&mut self, room: &SpaceId, who: &str) -> Result<(), Error> {
@@ -537,6 +542,9 @@ impl Device {
             return Ok(self.streams.remove_device(room, &device.id)?);
         }
         let rights = self.managing(room)?;
+        if me != rights.founder && matches!(seen.state, State::Usurped | State::Founderless) {
+            return Err(Error::Room(seen.state));
+        }
         let persons: BTreeSet<_> = self.named(room, &seen, who)?.into_values().collect();
         if persons.contains(&me) {
             return Err(state("leaving a room is not in this prototype"));

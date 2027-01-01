@@ -10,6 +10,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 
+use kernoid_crypt::stream::Permission;
+
 /// A line to `relay` of one's own, and the switch that cuts it.
 fn line(relay: &str) -> (String, Arc<AtomicBool>) {
     let (host, path) = relay.strip_prefix("http://").unwrap().split_once('/').unwrap();
@@ -108,7 +110,24 @@ fn two_devices_talk_through_a_relay_although_one_line_is_cut_for_a_while() {
     run(ada, &["appoint", room, "bob@example.net"]);
     run(bob, &["sync"]);
     assert!(run(bob, &["read", room]).contains("bob@example.net (administrator)"));
+
+    // Bob breaks the rule with a program of his own: both are told, and Ada settles it.
+    {
+        let mut device = konversacio_service::Device::open(bob).unwrap();
+        let id = room.parse().unwrap();
+        let bob = device.person(&id).unwrap();
+        let gives = [Permission::Write, Permission::Members];
+        device.streams().set_permissions(&id, &bob, &gives).unwrap();
+    }
+    assert!(run(ada, &["sync"]).contains("\n    stopped: "));
+    let (at_ada, at_bob) = (run(ada, &["read", room]), run(bob, &["read", room]));
+    // In which order the people in the room are named depends on their keys.
+    assert!(at_ada.contains("bob@example.net (administrator) [BROKE THE RULES]"), "{at_ada}");
+    assert!(at_ada.contains("\nnobody writes until you have settled it"), "{at_ada}");
+    assert!(at_bob.contains("nobody writes until the founder has settled it"), "{at_bob}");
+    assert!(try_run(ada, &["say", room, "on"]).unwrap_err().contains("cannot write here: stopped"));
     run(ada, &["dismiss", room, "bob@example.net"]);
+    run(ada, &["say", room, "on"]);
     // Ada's device is lost; the new one removes it.
     let new_ada = &all.0.join("new-ada");
     run(new_ada, &["new", "ada@example.org", "--relay", &relay]);

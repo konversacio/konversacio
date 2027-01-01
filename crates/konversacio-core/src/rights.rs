@@ -15,7 +15,8 @@ pub struct Rights {
     pub founder: PersonId,
     /// Whom the founder appointed.
     pub administrators: BTreeSet<PersonId>,
-    /// Who can manage the room now but broke the rule, or was never appointed by the founder.
+    /// Who is in the room and broke the rule, until the founder decides about them – giving the right back does not
+    /// settle it –, and who can manage the room without having been appointed by the founder.
     pub offenders: BTreeSet<PersonId>,
     /// Whether the founder can no longer manage the room: then nobody can settle anything in it.
     pub founder_out: bool,
@@ -61,14 +62,17 @@ impl Rights {
             }
             for person in &record.remove_persons {
                 administrators.remove(person);
+                if *author == founder {
+                    broke.remove(person);
+                }
             }
         }
         let can = |person: &PersonId| roster.devices_of(person).any(|device| device.may(Permission::Members));
         let offenders = roster
             .persons()
             .map(|person| &person.id)
-            .filter(|person| **person != founder && can(person))
-            .filter(|person| broke.contains(*person) || !administrators.contains(*person))
+            .filter(|person| **person != founder)
+            .filter(|person| broke.contains(*person) || (can(person) && !administrators.contains(*person)))
             .cloned()
             .collect();
         Some(Rights { founder_out: !can(&founder), founder, administrators, offenders })

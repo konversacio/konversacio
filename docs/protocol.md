@@ -22,13 +22,16 @@ the one it follows.
 **Decided** on 1 January 2027:
 
 - The first cut is a team room over a space, and edition 0 is an experiment without promises.
-- The founder of a room appoints further [administrators](#administrators). How that works in detail is a proposal.
+- The founder of a room appoints further [administrators](#administrators).
 - The libraries are under MIT, this text under CC BY 4.0.
 - Edition 0 refers to two records of kernoid in a fixed version. From edition 1 on everything is written down here.
 - Whether private rooms use MLS or spaces stays open; the maintainers lean towards MLS.
 - The maintainer decides on editions for now. A rule for that comes before edition 1.
-
-**Proposal**, still to be confirmed: a room is private, a team's or public; there is never a silent fallback to a weaker way.
+- There are three kinds of room: private, a team's and public. Beside them stands the letter, a kind of its own for people who have only
+  mail (decided on 30 December 2026). It is no room: mail servers can read it, it is marked as a letter, and it is never sent by itself.
+- There is never a silent fallback to a weaker way. If no way fits, the program says so, and a person decides.
+- If an administrator breaks the rule, the room stands still until the founder has settled it.
+- If the founder is gone without a code, nobody takes over.
 
 Edition 0 knows one kind of room, the team room, and one way, the encrypted *space*. A team room is the only
 kind whose promise can be kept with a server of today, because there the server may know who is a member. One way without a
@@ -132,7 +135,8 @@ A room is one space with one stream of events.
 
 ### Administrators
 
-**Decided:** the founder appoints further administrators. **Proposal:** everything below.
+**Decided:** the founder appoints further administrators; a breach of the rule stops the room until the founder has settled it; nobody
+takes over from a founder who is gone. **Proposal:** how this is done, as written below.
 
 The space keeps a signed list of its members. Each change to it is signed by the device that makes it and names the one
 before. The list knows one right for managing, `members`
@@ -156,24 +160,50 @@ program checks it against the list, with the same result for the same list.
   changes made at once the first to arrive holds, for everybody; the other device reads the new list and decides again. No
   clock is asked. If the founder dismisses somebody who is removing a member, either the removal came first and stays, or it is
   refused.
-- **Against the rule.** If an administrator does what is the founder's alone, nothing undoes it, but every program sees it in the
-  list and **stops writing in the room**, and names them. The room goes on once nobody who broke the rule, or whom the founder did not appoint,
-  has the right any more. The founder dismisses or removes them, or appoints them anew and thereby forgives it.
+- **Against the rule** (decided). If an administrator does what is the founder's alone, nothing undoes it, but every program sees it in the
+  list, names them, and [the room stands still](#a-room-that-stands-still) until the founder has settled it.
 - **The founder put out.** If somebody takes the founder's right away or removes them, nobody can settle anything. The room stays readable, nobody
   writes in it, and the others begin a new one.
 - **A lost device of the founder.** Founding a room gives a code for paper. With it the founder comes back on a new device, with
   all rights, and removes the lost device. Whoever finds the code can do the same. The prototype has no way to take the person's key
   along, so the others see another key under the known address and have to ask.
-- **No code either.** Whoever is an administrator goes on inviting and removing, but nobody can appoint or dismiss any more.
+- **No code either** (decided). Nobody takes over. Whoever is an administrator goes on inviting and removing, but nobody can appoint or dismiss
+  any more, and a room that stands still then stays so.
 - **No administrator left.** The members go on writing, but nobody comes in and nobody can be removed. Nobody takes over by themselves: a rule for that
   could be used to take a room away from a founder who is only on holiday. The members begin a new room.
+
+#### A room that stands still
+
+Everybody can read it. Nobody writes, invites or removes, not even an administrator who did nothing wrong; the founder alone can dismiss,
+appoint and remove. In the prototype `sync` tells of it, and a member who reads the room sees who it was:
+
+```
+# Garden  (stopped: somebody did what only the founder may, and the founder has to settle it)
+in the room: ada@example.org (founder), bob@example.net (administrator) [BROKE THE RULES], cleo@example.com [BROKE THE RULES]
+nobody writes until the founder has settled it: tell them in another way
+```
+
+Marked is who broke the rule, and who can manage the room although the founder never appointed them. The founder decides about each of them:
+
+- `dismiss` – they stay as a member,
+- `remove` – they are put out,
+- `appoint` – they are forgiven and are an administrator from now on.
+
+Once nobody is marked, the room goes on for everybody with the next `sync`. To give the right back by oneself settles nothing.
+
+**The known price:** a malicious administrator can stop the room at any time, and it stays so for as long as the founder is away. They can
+harm it anyway, by removing everybody; this way nobody goes on writing without knowing.
+
+Two things still happen in a room that stands still. What somebody wrote before they knew goes out with the synchronisation that
+tells them. And an invitation that was out already still lets its guest in, when whoever made it synchronises. **OPEN:** to hold
+both back; the space offers no way to do so yet.
 
 Why the founder alone appoints: if administrators could appoint and dismiss each other, a single malicious one could dismiss all others, and the list would not
 show who is in the right. What a malicious administrator can do within the rule remains: let strangers in, who then read the past, and remove members.
 Strangers are shown as unknown, and the founder can dismiss the administrator and invite the members again.
 
-**OPEN:** handing the founder's role to somebody else; whether the members may agree on a new founder; whether the
-others should be asked before a room stops.
+**OPEN:** handing the founder's role to somebody else while the founder is there; an administrator who breaks the rule and then
+leaves or is removed by another program that does not keep to it – nobody is marked any more, and the room goes on.
 
 **OPEN**, for the room as a whole: leaving; renaming; how the others
 learn of a wrong guest; how to treat a device that never proves whose it is – today it is shown as unconfirmed, and writing goes on; a card that expires
@@ -232,7 +262,12 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 | A member signs a second beginning of the room | it is ignored | tested |
 | Two administrators change the list of members at once | the relay takes the first and refuses the second | tested |
 | An administrator was dismissed while they invite or remove | the change is refused, and the invitation lets nobody in | tested |
-| An administrator appoints somebody | every program names both and stops writing until the founder has settled it | tested |
+| An administrator appoints somebody | every program names both, and the room stands still until the founder has settled it: dismissed, removed or forgiven | tested |
+| They take it back, or give up their own right | the room stands still all the same | tested |
+| Another administrator wants to remove somebody from a room that stands still | refused by their own program; the founder alone can | tested |
+| Somebody wrote before they knew that the room stands still | it goes out with the synchronisation that tells them | tested |
+| An invitation was still out when the room came to stand still | it lets its guest in | read in the code, not tested |
+| The founder is gone without a code, and an administrator breaks the rule | **the room stands still for good**; the others begin a new one | follows from the rule, not tested |
 | An administrator puts the founder out, or takes their right | **the room has ended**: it can be read, but not written in | tested |
 | An administrator lets a stranger in | allowed by the rule; the stranger reads the past. Members who do not know the key see that, but are not stopped | not tested |
 | The founder's device is lost | with the code they come back and remove it; their key is a new one | tested |
@@ -301,8 +336,5 @@ will change. What others' programs really do was not tried.
 
 ## Open for the maintainers
 
-1. Are the three kinds of room, and that there is never a silent fallback, settled?
-2. The rule for [administrators](#administrators) in detail: does a room stop when one of them breaks it, and does nobody take
-   over when the founder is gone?
-3. MLS or spaces for private rooms, and with that perhaps for all.
-4. Who decides on an edition from edition 1 on (see the [design notes](design.md)).
+1. MLS or spaces for private rooms, and with that perhaps for all.
+2. Who decides on an edition from edition 1 on (see the [design notes](design.md)).

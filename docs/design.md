@@ -26,6 +26,14 @@ has been reviewed. What is not settled is marked **OPEN**.
 
 **OPEN:** that rule, how often an edition appears, how long an old one lasts.
 
+## Kinds of room
+
+**Decided** on 1 January 2027: there are three kinds of room – private, a team's and public – and never a silent fallback to a weaker way.
+A room sets the conditions; if no way meets them, the app says so and a person decides.
+
+The letter is a fourth kind beside them, not a room: it goes to people who have only mail, mail servers can read it, it is marked, and it is never
+sent by itself. So a room never turns into a letter. What each kind promises is in the whitepaper, section "Three kinds of rooms, and the letter".
+
 ## Private rooms
 
 The aim is a server without a list of members. The direction: a different pseudonym in each room, a proof of membership by
@@ -72,7 +80,7 @@ moving a room without an administrator. Who administers a team room is in the [d
 
 - **Private:** the members remove somebody, block or leave. The server cannot do it for them.
 - **Team:** the organisation gives the rights, with the accounts and groups it already has. Whoever leaves it leaves its
-  rooms.
+  rooms. Edition 0 knows no organisation: there the founder appoints the [administrators](protocol.md#administrators).
 - **Public:** moderators with graded rights, rules that everybody can read before joining, slower writing for newcomers, and
   a log of what was removed, by whom and why.
 - **Reports:** whoever reports a message shows it to the moderators themselves, so nobody else has to read along.

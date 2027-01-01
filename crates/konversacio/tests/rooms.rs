@@ -581,6 +581,77 @@ fn an_administrator_who_appoints_others_stops_the_room_until_the_founder_settles
     assert_eq!(ada.state(&room), State::Open);
 }
 
+/// Only the founder settles a breach: giving the right back does not, and nobody else changes anything until then.
+#[test]
+fn a_stopped_room_waits_for_the_founder_whatever_the_others_do() {
+    let (mut ada, mut bob, mut cleo, room) = three(&relay());
+    let mut dan = Person::new("dan@example.org", "http://127.0.0.1:1/relay/konversacio");
+    ada.knows(&dan);
+    comes(&mut ada, &mut dan, &room, "dan@example.org");
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    ada.device.appoint(&room, "dan@example.org").unwrap();
+    let (offender, accomplice) = (bob.person(&room), cleo.person(&room));
+    bob.device.sync(&room).unwrap();
+    bob.device.streams().set_permissions(&room, &accomplice, &MANAGES).unwrap();
+    bob.device.streams().set_permissions(&room, &accomplice, &[Permission::Write]).unwrap();
+    bob.device.streams().set_permissions(&room, &offender, &[Permission::Write]).unwrap();
+    for person in [&mut ada, &mut bob, &mut cleo, &mut dan] {
+        person.device.sync(&room).unwrap();
+        assert_eq!(person.state(&room), State::Usurped);
+        assert_eq!(person.device.rights(&room).unwrap().offenders, BTreeSet::from([offender.clone()]));
+        assert!(matches!(person.device.say(&room, "on", None), Err(Error::Room(State::Usurped))));
+        assert!(matches!(person.device.invite(&room, "bob@example.net"), Err(Error::Room(State::Usurped))));
+    }
+    // Dan is an administrator and did nothing wrong; he waits like everybody.
+    assert!(matches!(dan.device.remove(&room, "cleo@example.com"), Err(Error::Room(State::Usurped))));
+    ada.device.dismiss(&room, "bob@example.net").unwrap();
+    dan.device.sync(&room).unwrap();
+    dan.says(&room, "on we go");
+}
+
+/// The founder has three ways to let a room go on: dismiss, remove, or appoint anew.
+#[test]
+fn the_founder_lets_a_stopped_room_go_on_by_removing_or_forgiving() {
+    for forgives in [false, true] {
+        let (mut ada, mut bob, mut cleo, room) = three(&relay());
+        ada.device.appoint(&room, "bob@example.net").unwrap();
+        let accomplice = cleo.person(&room);
+        bob.device.sync(&room).unwrap();
+        bob.device.streams().set_permissions(&room, &accomplice, &MANAGES).unwrap();
+        let settles = if forgives { Device::appoint } else { Device::remove };
+        settles(&mut ada.device, &room, "bob@example.net").unwrap();
+        // Cleo was never appointed by the founder, whatever becomes of Bob.
+        assert_eq!(ada.state(&room), State::Usurped);
+        settles(&mut ada.device, &room, "cleo@example.com").unwrap();
+        assert_eq!(ada.state(&room), State::Open);
+        ada.says(&room, "settled");
+        if forgives {
+            cleo.device.sync(&room).unwrap();
+            assert_eq!(cleo.sees(&room), ["settled"]);
+            assert!(cleo.manages(&cleo, &room) && bob.manages(&cleo, &room));
+        } else {
+            assert!(matches!(bob.device.sync(&room), Err(Error::Removed)));
+        }
+    }
+}
+
+/// What was written before its writer heard of the breach still goes out, with the synchronisation that tells them.
+#[test]
+fn what_waited_is_sent_into_a_stopped_room() {
+    let (mut ada, mut bob, mut cleo, room) = three(&relay());
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    let accomplice = cleo.person(&room);
+    bob.device.sync(&room).unwrap();
+    cleo.online(false);
+    cleo.says(&room, "knows nothing of it");
+    bob.device.streams().set_permissions(&room, &accomplice, &MANAGES).unwrap();
+    cleo.online(true);
+    cleo.device.sync(&room).unwrap();
+    assert_eq!(cleo.state(&room), State::Usurped);
+    ada.device.sync(&room).unwrap();
+    assert_eq!(ada.sees(&room), ["knows nothing of it"]);
+}
+
 /// The worst an administrator can do: nobody is left to settle it, and the others begin a new room.
 #[test]
 fn an_administrator_who_puts_the_founder_out_ends_the_room() {
