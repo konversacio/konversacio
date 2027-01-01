@@ -22,7 +22,9 @@ has been reviewed. What is not settled is marked **OPEN**.
 - Programs send harmless unknown values all the time, as [MLS](https://www.rfc-editor.org/rfc/rfc9420) suggests, so that
   nobody comes to rely on their absence. Every edition comes with tests that anybody can run.
 
-**OPEN:** who decides on an edition, how often one appears, how long an old one lasts.
+**Decided** on 1 January 2027: for now the maintainer decides on an edition. A rule for that comes before edition 1.
+
+**OPEN:** that rule, how often an edition appears, how long an old one lasts.
 
 ## Private rooms
 
@@ -64,7 +66,7 @@ server is gone, the devices of the members bring the history along, as far as th
 follows the rules there.
 
 **OPEN:** how long a move is delayed; how a stolen key is revoked; two administrators who move a room to different servers;
-a room without an administrator.
+moving a room without an administrator. Who administers a team room is in the [draft](protocol.md#administrators).
 
 ## Keeping order
 

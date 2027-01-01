@@ -45,13 +45,23 @@ kernoid_runtime::commands! {
         },
         /// The people you know, with their keys to compare.
         Contacts,
-        /// Found a room at your relay.
+        /// Found a room at your relay; prints the room, and a secret code to come back with if this device is lost.
         Found {
             name: String,
             /// Your account's key at the relay, if it asks for one.
             #[arg(long, env = "KONVERSACIO_RELAY_KEY", secret)]
             key: Option<String>,
         },
+        /// Come back into a room you founded on a new device, with its code.
+        Recover {
+            room: String,
+            #[arg(secret)]
+            code: String,
+        },
+        /// Let a contact in the room invite and remove others; only its founder can.
+        Appoint { room: String, who: String },
+        /// Take that right back.
+        Dismiss { room: String, who: String },
         /// An invitation for a contact: a secret, good once and for a day.
         Invite { room: String, address: String },
         /// Come into a room with an invitation.
@@ -172,7 +182,23 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
             let contacts = device.contacts()?;
             contacts.iter().map(|card| format!("{}\n    {}\n", line(card.address()), card.fingerprint())).collect()
         }
-        Command::Found { name, key } => format!("{}\n", device.found(&name, key.as_deref())?),
+        Command::Found { name, key } => {
+            let (room, code) = device.found(&name, key.as_deref())?;
+            format!("{room}\nto come back if this device is lost (secret, not kept here): {code}\n")
+        }
+        Command::Recover { room, code } => {
+            let room = room.parse().map_err(|e| wrong(format!("the room: {e}")))?;
+            device.recover(&room, &code.parse().map_err(|e| wrong(format!("the code: {e}")))?)?;
+            "back: now remove the device you lost; `read` names it\n".into()
+        }
+        Command::Appoint { room, who } => {
+            device.appoint(&find(&room)?, &who)?;
+            "appointed\n".into()
+        }
+        Command::Dismiss { room, who } => {
+            device.dismiss(&find(&room)?, &who)?;
+            "dismissed\n".into()
+        }
         Command::Invite { room, address } => format!("{}\n", device.invite(&find(&room)?, &address)?),
         Command::Join { invitation } => {
             let room = device.join(&invitation)?;
@@ -282,7 +308,27 @@ fn read(device: &Device, id: &kernoid_core::SpaceId) -> Result<String, Error> {
         };
         format!("{name}{mark}")
     };
-    let here: Vec<_> = present.iter().map(|device| who(device)).collect();
+    let rights = device.rights(id)?;
+    let (founder, administrators, offenders) = (
+        device.devices_of(id, [&rights.founder])?,
+        device.devices_of(id, &rights.administrators)?,
+        device.devices_of(id, &rights.offenders)?,
+    );
+    let several = |hash: &String| {
+        // Two devices under one address are told apart by their hashes.
+        let address = |hash: &String| room.members.get(hash)?.card.as_ref().map(|card| card.address().to_owned());
+        address(hash).is_some() && present.iter().filter(|other| address(other) == address(hash)).count() > 1
+    };
+    let role = |device: &String| {
+        let mut role = String::new();
+        for (devices, what) in
+            [(&founder, " (founder)"), (&administrators, " (administrator)"), (&offenders, " [BROKE THE RULES]")]
+        {
+            role += if devices.contains(device) { what } else { "" };
+        }
+        if several(device) { format!("{role} ({device})") } else { role }
+    };
+    let here: Vec<_> = present.iter().map(|device| format!("{}{}", who(device), role(device))).collect();
     text += &format!("in the room: {}\n", here.join(", "));
     for device in device.incomplete(id)? {
         text += &format!("SOMETHING IS MISSING of what {} wrote\n", who(&device));

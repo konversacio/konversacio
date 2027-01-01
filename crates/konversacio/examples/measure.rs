@@ -66,7 +66,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ada.take(bob.card()?, false)?;
 
     let since = Instant::now();
-    let room = ada.found("Garden", None)?;
+    let (room, _) = ada.found("Garden", None)?;
     from_ada.say("found", since);
     let since = Instant::now();
     let text = "forty characters, as people write often.";

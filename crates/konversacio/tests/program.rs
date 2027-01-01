@@ -72,8 +72,9 @@ fn two_devices_talk_through_a_relay_although_one_line_is_cut_for_a_while() {
         assert!(run(to, &["contact", card.to_str().unwrap()]).starts_with("new: "));
     }
 
-    let room = run(ada, &["found", "Garden"]);
-    let room = room.trim();
+    let found = run(ada, &["found", "Garden"]);
+    let (room, code) = found.trim().split_once('\n').unwrap();
+    let code = code.rsplit_once(": ").unwrap().1;
     // Bob's line to the same relay: an invitation names the relay as whoever invites reaches it.
     let invitation = run(ada, &["invite", room, "bob@example.net"]).replace(&relay, &for_bob);
     run(bob, &["join", invitation.trim()]);
@@ -103,4 +104,19 @@ fn two_devices_talk_through_a_relay_although_one_line_is_cut_for_a_while() {
     let ends = ["ada@example.org: hello", "bob@example.net: from the tunnel", "ada@example.org: are you there?"];
     assert_eq!(at_ada.len(), 3);
     assert!(at_ada.iter().zip(ends).all(|(line, end)| line.ends_with(end)), "{at_ada:?}");
+
+    run(ada, &["appoint", room, "bob@example.net"]);
+    run(bob, &["sync"]);
+    assert!(run(bob, &["read", room]).contains("bob@example.net (administrator)"));
+    run(ada, &["dismiss", room, "bob@example.net"]);
+    // Ada's device is lost; the new one removes it.
+    let new_ada = &all.0.join("new-ada");
+    run(new_ada, &["new", "ada@example.org", "--relay", &relay]);
+    run(new_ada, &["recover", room, code]);
+    let text = run(new_ada, &["read", room]);
+    // Both devices are the founder's until the lost one is removed, by the hash that is printed with it.
+    assert_eq!(text.matches(" (founder) (").count(), 2, "{text}");
+    let lost = text.split("ada@example.org [key not known] (founder) (").nth(1).unwrap();
+    run(new_ada, &["remove", room, lost.split_once(')').unwrap().0]);
+    assert_eq!(run(new_ada, &["read", room]).matches("(founder)").count(), 1);
 }

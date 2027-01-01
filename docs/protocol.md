@@ -19,14 +19,23 @@ What is not marked is a proposal.
 **Decided:** konversacio is a protocol that anybody may implement; the specification appears in whole editions, and a room names
 the one it follows.
 
+**Decided** on 1 January 2027:
+
+- The first cut is a team room over a space, and edition 0 is an experiment without promises.
+- The founder of a room appoints further [administrators](#administrators). How that works in detail is a proposal.
+- The libraries are under MIT, this text under CC BY 4.0.
+- Edition 0 refers to two records of kernoid in a fixed version. From edition 1 on everything is written down here.
+- Whether private rooms use MLS or spaces stays open; the maintainers lean towards MLS.
+- The maintainer decides on editions for now. A rule for that comes before edition 1.
+
 **Proposal**, still to be confirmed: a room is private, a team's or public; there is never a silent fallback to a weaker way.
 
-**Proposal:** edition 0 knows one kind of room, the team room, and one way, the encrypted *space*. A team room is the only
+Edition 0 knows one kind of room, the team room, and one way, the encrypted *space*. A team room is the only
 kind whose promise can be kept with a server of today, because there the server may know who is a member. One way without a
 bridge is enough to try out card, room, events and writing offline.
 
 Not in edition 0: private and public rooms, letters, bridges to mail, Matrix or MIMI, calls and stages, moving, several
-devices of one person, and rights within a room.
+devices of one person, and rights within a room beyond those of its administrators.
 
 ## Encoding and keys
 
@@ -42,9 +51,9 @@ The exact bytes are defined by kernoid's records on
 [streams](https://github.com/kernoid/kernoid/blob/v0.13.3/kpr/0012-streams.md) (KPR 0012) and
 [signed events](https://github.com/kernoid/kernoid/blob/v0.13.3/kpr/0013-signed-events.md) (KPR 0013), as of kernoid 0.13.3.
 
-**Proposal:** edition 0 refers to these two texts in this fixed version. Nothing in the specification may need kernoid (decided):
-both are open and can be implemented without it, but it takes three texts instead of one. Before edition 1 the forms are to be
-written down here.
+**Decided:** edition 0 refers to these two texts in this fixed version; from edition 1 on the forms are written down here. Nothing
+in the specification may need kernoid: both texts are open and can be implemented without it, but until then it takes three
+texts instead of one.
 
 ## Contact card
 
@@ -111,15 +120,62 @@ A room is one space with one stream of events.
 - **Members.** Before it says anything, each device writes an event `member` with the person's `card` and a `proof`: an event of the kind
   `belongs`, signed with the key on the card, that names the room and the device. The proof is worth nothing in another room
   or for another device. A device cannot change to another person.
-- **Coming in.** (Not decided: that it is the founder alone who invites and removes is how the prototype came out.) The founder makes an invitation for one contact. It is a secret, good once and for 24 hours, and goes to the
-  contact over a way nobody else reads. The guest comes in when the founder synchronises, and may write, but not invite.
-- **Wrong guest.** The invitation itself does not know whom it is for. If somebody else uses it, the founder's device
-  notices by the card, says so and writes nothing more until they are removed. The others are not told. An invitation cannot be
-  withdrawn either: whoever was removed can come back with one that was left over, and is then treated as a wrong guest.
-- **Removing.** The founder removes somebody. The key of the room changes, and what is written from then on does not reach the one who was removed. What
+- **Coming in.** The founder or an administrator makes an invitation for one contact. It is a secret, good once and for 24 hours,
+  and goes to the contact over a way nobody else reads. The guest comes in when the one who invited them synchronises, and may
+  write, but not invite.
+- **Wrong guest.** The invitation itself does not know whom it is for. If somebody else uses it, the device
+  that made it notices by the card, says so and writes nothing more until they are removed. The others are not told. An invitation cannot be
+  withdrawn either: whoever was removed, by whichever administrator, can come back with one that was left over, and is then treated as a wrong
+  guest.
+- **Removing.** The founder or an administrator removes somebody. The key of the room changes, and what is written from then on does not reach the one who was removed. What
   they have they keep.
 
-**OPEN:** who else may invite and remove – if the founder's device is lost, nobody can today; leaving; renaming; how the others
+### Administrators
+
+**Decided:** the founder appoints further administrators. **Proposal:** everything below.
+
+The space keeps a signed list of its members. Each change to it is signed by the device that makes it and names the one
+before. The list knows one right for managing, `members`
+([KPR 0012, 6](https://github.com/kernoid/kernoid/blob/v0.13.3/kpr/0012-streams.md)), and whoever has it may do everything,
+also give it to others or put the founder out. Who may do what is therefore a rule of konversacio. Programs keep to it, and every
+program checks it against the list, with the same result for the same list.
+
+| | Founder | Administrator | Member |
+|---|---|---|---|
+| invite, let in | yes | yes | no |
+| remove a member | yes | yes | no |
+| appoint and dismiss administrators, or remove one | yes | no | no |
+| remove the founder | – | no | no |
+
+- **The founder** is the person whose device signed the first entry of the list, with every device of theirs in the room.
+- **Appointing.** The founder gives somebody in the room the right `members`. Their device does so only if it knows the other one's
+  key as that of a contact: an address alone is no more than what a card says.
+- **Dismissing.** The founder takes the right back. The one dismissed stays a member, and whom they let in or removed stays so.
+  Their invitations that are still out let nobody in.
+- **Contradictions.** The relay takes one change after the other and refuses one that does not follow the latest. So of two
+  changes made at once the first to arrive holds, for everybody; the other device reads the new list and decides again. No
+  clock is asked. If the founder dismisses somebody who is removing a member, either the removal came first and stays, or it is
+  refused.
+- **Against the rule.** If an administrator does what is the founder's alone, nothing undoes it, but every program sees it in the
+  list and **stops writing in the room**, and names them. The room goes on once nobody who broke the rule, or whom the founder did not appoint,
+  has the right any more. The founder dismisses or removes them, or appoints them anew and thereby forgives it.
+- **The founder put out.** If somebody takes the founder's right away or removes them, nobody can settle anything. The room stays readable, nobody
+  writes in it, and the others begin a new one.
+- **A lost device of the founder.** Founding a room gives a code for paper. With it the founder comes back on a new device, with
+  all rights, and removes the lost device. Whoever finds the code can do the same. The prototype has no way to take the person's key
+  along, so the others see another key under the known address and have to ask.
+- **No code either.** Whoever is an administrator goes on inviting and removing, but nobody can appoint or dismiss any more.
+- **No administrator left.** The members go on writing, but nobody comes in and nobody can be removed. Nobody takes over by themselves: a rule for that
+  could be used to take a room away from a founder who is only on holiday. The members begin a new room.
+
+Why the founder alone appoints: if administrators could appoint and dismiss each other, a single malicious one could dismiss all others, and the list would not
+show who is in the right. What a malicious administrator can do within the rule remains: let strangers in, who then read the past, and remove members.
+Strangers are shown as unknown, and the founder can dismiss the administrator and invite the members again.
+
+**OPEN:** handing the founder's role to somebody else; whether the members may agree on a new founder; whether the
+others should be asked before a room stops.
+
+**OPEN**, for the room as a whole: leaving; renaming; how the others
 learn of a wrong guest; how to treat a device that never proves whose it is – today it is shown as unconfirmed, and writing goes on; a card that expires
 while its owner is in the room, which is not noticed there today.
 
@@ -174,6 +230,16 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 | The relay delivers something twice | it is there once | tested |
 | Somebody was offline | their events take their place by time | tested |
 | A member signs a second beginning of the room | it is ignored | tested |
+| Two administrators change the list of members at once | the relay takes the first and refuses the second | tested |
+| An administrator was dismissed while they invite or remove | the change is refused, and the invitation lets nobody in | tested |
+| An administrator appoints somebody | every program names both and stops writing until the founder has settled it | tested |
+| An administrator puts the founder out, or takes their right | **the room has ended**: it can be read, but not written in | tested |
+| An administrator lets a stranger in | allowed by the rule; the stranger reads the past. Members who do not know the key see that, but are not stopped | not tested |
+| The founder's device is lost | with the code they come back and remove it; their key is a new one | tested |
+| The founder's device is stolen | the thief has all rights. The founder can remove the device with the code, **but the thief can be faster and put the new device out** | not tested |
+| The founder is gone without a code | administrators go on, nobody new is appointed | tested |
+| The last administrator is gone | members write on, nobody comes in or is removed | tested |
+| The relay shows different lists of members to different people | not noticed while they see only their own | OPEN |
 | The founder signs two beginnings | the room is disputed | tested |
 | A member dates an event back | it stands among older ones; nobody is told | tested |
 | A member's clock is ahead, by a year or to the last possible millisecond | **whatever the others write after they saw it carries that time too**; a counter still keeps the order | tested |
@@ -181,7 +247,7 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 | The relay withholds an event | nothing shows it until a later one of the same device arrives; then the gap is shown and stays. **The event is not fetched again**, even if the relay gives it out later | tested |
 | The relay withholds the newest events for good | nobody is told. Signed statements of what a device holds (KPR 0013, 3) could show it once three people are in a room; edition 0 does not use them | OPEN |
 | The relay hides from a member that somebody was removed | **that member goes on writing with the old key**, which the one who was removed has. Together with the relay they could read it; an honest relay gives them nothing | tested, but for the reading |
-| Somebody who was removed uses an invitation that was left over | they come in and read the past; the founder's device names them and stops writing | tested |
+| Somebody who was removed uses an invitation that was left over | they come in and read the past; the device that made the invitation names them and stops writing, also if another administrator had removed them | tested |
 | Somebody who was removed writes on with the relay's help | it can be passed off as written before the removal | read in KPR 0012, not tested |
 | A device is stolen | the thief reads the whole past and writes as its owner until the device is removed | not tested |
 | A person's key is stolen | the thief can sign new cards; nothing revokes the key | OPEN |
@@ -192,7 +258,7 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 - It does not encrypt what it keeps on the disk.
 - It fetches when told to (`sync`) and does not notify.
 - It does not check that an address belongs to somebody.
-- It knows one device per person, and no way back if that is lost.
+- It knows one device per person. Only the founder of a room has a way back into it if that is lost, and with a new key.
 - It does not hide from the relay which devices are in a room, and does nothing against spam or an overloaded relay.
 - It cannot leave a room, edit, delete, move or reach another network.
 
@@ -235,9 +301,8 @@ will change. What others' programs really do was not tried.
 
 ## Open for the maintainers
 
-1. Is the team room over a space the right first cut, and edition 0 an experiment without promises?
-2. The licences: CC BY 4.0 for this text, MIT for the libraries.
-3. May edition 0 refer to kernoid's records in a fixed version?
-4. Who may invite and remove: the founder alone, or others whom the founder names?
-5. MLS or spaces for private rooms, and with that perhaps for all.
-6. Who decides on an edition (see the [design notes](design.md)).
+1. Are the three kinds of room, and that there is never a silent fallback, settled?
+2. The rule for [administrators](#administrators) in detail: does a room stop when one of them breaks it, and does nobody take
+   over when the founder is gone?
+3. MLS or spaces for private rooms, and with that perhaps for all.
+4. Who decides on an edition from edition 1 on (see the [design notes](design.md)).

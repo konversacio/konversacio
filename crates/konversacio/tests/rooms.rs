@@ -9,6 +9,8 @@ use std::sync::{Arc, Mutex};
 
 use kernoid_core::SpaceId;
 use kernoid_core::log::{Event, Hlc};
+use kernoid_crypt::stream::{Permission, PersonId};
+use kernoid_spaces::SyncError;
 use kernoid_spaces::transport::{Transport, default_transport};
 use konversacio_core::DOMAIN;
 use konversacio_core::contact::{Refused, Taken};
@@ -149,7 +151,7 @@ fn two(relay: &str) -> (Person, Person, SpaceId) {
     let (mut ada, mut bob) = (Person::new("ada@example.org", relay), Person::new("bob@example.net", relay));
     ada.knows(&bob);
     bob.knows(&ada);
-    let room = ada.device.found("Garden", None).unwrap();
+    let (room, _) = ada.device.found("Garden", None).unwrap();
     comes(&mut ada, &mut bob, &room, "bob@example.net");
     (ada, bob, room)
 }
@@ -160,6 +162,19 @@ fn comes(host: &mut Person, guest: &mut Person, room: &SpaceId, invited: &str) {
     assert_eq!(host.device.sync(room).unwrap().added.len(), 1);
     assert!(!guest.device.sync(room).unwrap().waiting);
     host.device.sync(room).unwrap();
+}
+
+/// Ada, who founded the room, with Bob and Cleo, all of them contacts.
+fn three(relay: &str) -> (Person, Person, Person, SpaceId) {
+    let (mut ada, mut bob, room) = two(relay);
+    let mut cleo = Person::new("cleo@example.com", relay);
+    ada.knows(&cleo);
+    bob.knows(&cleo);
+    cleo.knows(&ada);
+    cleo.knows(&bob);
+    comes(&mut ada, &mut cleo, &room, "cleo@example.com");
+    bob.device.sync(&room).unwrap();
+    (ada, bob, cleo, room)
 }
 
 fn relay() -> String {
@@ -431,11 +446,226 @@ fn only_founding_needs_an_account_at_the_relay() {
     let mut bob = Person::new("bob@example.net", "https://relay.example.net/relay/konversacio");
     ada.knows(&bob);
     assert!(ada.device.found("Garden", None).is_err());
-    let room = ada.device.found("Garden", Some("ada's key")).unwrap();
+    let (room, _) = ada.device.found("Garden", Some("ada's key")).unwrap();
     comes(&mut ada, &mut bob, &room, "bob@example.net");
     bob.says(&room, "without an account");
     ada.device.sync(&room).unwrap();
     assert_eq!(ada.sees(&room), ["without an account"]);
     // Ada is no contact of Bob's: her address is no more than what her card says.
     assert_eq!(bob.standing(&room, "ada@example.org"), Standing::Unknown);
+}
+
+impl Person {
+    /// Whether this person manages the room, as `other` sees it.
+    fn manages(&self, other: &Person, room: &SpaceId) -> bool {
+        other.device.rights(room).unwrap().administrators.contains(&self.person(room))
+    }
+
+    fn person(&self, room: &SpaceId) -> PersonId {
+        self.device.person(room).unwrap()
+    }
+
+    fn state(&self, room: &SpaceId) -> State {
+        self.device.room(room).unwrap().state
+    }
+}
+
+const MANAGES: [Permission; 2] = [Permission::Write, Permission::Members];
+
+#[test]
+fn an_appointed_administrator_manages_until_dismissed() {
+    let relay = relay();
+    let (mut ada, mut bob, mut cleo, room) = three(&relay);
+    assert!(matches!(bob.device.invite(&room, "cleo@example.com"), Err(Error::State(_))));
+    assert!(matches!(bob.device.remove(&room, "cleo@example.com"), Err(Error::State(_))));
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    bob.device.sync(&room).unwrap();
+    cleo.device.sync(&room).unwrap();
+    assert!(bob.manages(&ada, &room) && bob.manages(&bob, &room) && bob.manages(&cleo, &room));
+
+    // Ada is away: Bob does it all.
+    bob.device.remove(&room, "cleo@example.com").unwrap();
+    assert!(matches!(cleo.device.sync(&room), Err(Error::Removed)));
+    let mut dan = Person::new("dan@example.org", &relay);
+    bob.knows(&dan);
+    comes(&mut bob, &mut dan, &room, "dan@example.org");
+    dan.says(&room, "thanks, Bob");
+    ada.device.sync(&room).unwrap();
+    assert_eq!(ada.sees(&room), ["thanks, Bob"]);
+    assert_eq!(ada.device.present(&room).unwrap().len(), 3);
+
+    // What Bob still had out when he was dismissed lets nobody in.
+    let pending = bob.device.invite(&room, "cleo@example.com").unwrap();
+    ada.device.dismiss(&room, "bob@example.net").unwrap();
+    cleo.device.streams().forget(&room).unwrap();
+    cleo.device.join(&pending).unwrap();
+    bob.device.sync(&room).unwrap();
+    assert!(cleo.device.sync(&room).unwrap().waiting);
+    assert!(!bob.manages(&bob, &room));
+    assert!(matches!(bob.device.remove(&room, "dan@example.org"), Err(Error::State(_))));
+    bob.says(&room, "still a member");
+    ada.device.sync(&room).unwrap();
+    assert_eq!(ada.sees(&room), ["thanks, Bob", "still a member"]);
+}
+
+#[test]
+fn only_a_contact_is_appointed_and_only_by_the_founder() {
+    let relay = relay();
+    let (mut ada, mut bob, _cleo, room) = three(&relay);
+    let mut eve = Person::new("eve@example.com", &relay);
+    comes(&mut ada, &mut eve, &room, "bob@example.net");
+    assert!(ada.device.appoint(&room, "eve@example.com").is_err());
+    ada.device.remove(&room, "eve@example.com").unwrap();
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    ada.device.appoint(&room, "cleo@example.com").unwrap();
+    for refused in [
+        bob.device.appoint(&room, "cleo@example.com"),
+        bob.device.dismiss(&room, "cleo@example.com"),
+        bob.device.remove(&room, "cleo@example.com"),
+        bob.device.remove(&room, "ada@example.org"),
+    ] {
+        assert!(matches!(refused, Err(Error::State(_))));
+    }
+    assert_eq!(bob.state(&room), State::Open);
+}
+
+/// The relay takes one change after the other: of two that contradict each other the first holds, for everybody.
+#[test]
+fn of_two_contradicting_changes_the_first_at_the_relay_holds() {
+    let (mut ada, mut bob, mut cleo, room) = three(&relay());
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    bob.device.sync(&room).unwrap();
+    // Bob does not know yet that he was dismissed when he removes Cleo.
+    bob.network.old_roster.store(true, Ordering::SeqCst);
+    ada.device.dismiss(&room, "bob@example.net").unwrap();
+    let refused = bob.device.remove(&room, "cleo@example.com");
+    assert!(matches!(refused, Err(Error::Spaces(SyncError::Refused { status: 409, .. }))), "{refused:?}");
+    bob.network.old_roster.store(false, Ordering::SeqCst);
+    for person in [&mut ada, &mut bob, &mut cleo] {
+        person.device.sync(&room).unwrap();
+        assert_eq!(person.device.present(&room).unwrap().len(), 3);
+    }
+    assert!(!bob.manages(&bob, &room));
+
+    // The other way round, the removal came first and stays.
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    bob.device.remove(&room, "cleo@example.com").unwrap();
+    ada.device.dismiss(&room, "bob@example.net").unwrap();
+    assert!(matches!(cleo.device.sync(&room), Err(Error::Removed)));
+    // Both remove the same person: the second is told that they are gone.
+    assert!(matches!(ada.device.remove(&room, "cleo@example.com"), Err(Error::State(_))));
+}
+
+/// Bob's program does not keep to the rule. What it does cannot be prevented, but everybody sees it and stops writing.
+#[test]
+fn an_administrator_who_appoints_others_stops_the_room_until_the_founder_settles_it() {
+    let (mut ada, mut bob, mut cleo, room) = three(&relay());
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    let (offender, accomplice) = (bob.person(&room), cleo.person(&room));
+    bob.device.streams().set_permissions(&room, &accomplice, &MANAGES).unwrap();
+    for person in [&mut ada, &mut bob, &mut cleo] {
+        person.device.sync(&room).unwrap();
+        assert_eq!(person.state(&room), State::Usurped);
+        assert!(matches!(person.device.say(&room, "on", None), Err(Error::Room(State::Usurped))));
+        let offenders = person.device.rights(&room).unwrap().offenders;
+        assert_eq!(offenders, BTreeSet::from([offender.clone(), accomplice.clone()]));
+    }
+    ada.device.dismiss(&room, "cleo@example.com").unwrap();
+    assert_eq!(ada.state(&room), State::Usurped);
+    ada.device.dismiss(&room, "bob@example.net").unwrap();
+    ada.says(&room, "settled");
+    cleo.device.sync(&room).unwrap();
+    assert_eq!(cleo.sees(&room), ["settled"]);
+    // Forgiven: whoever the founder appoints anew starts afresh.
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    assert_eq!(ada.state(&room), State::Open);
+}
+
+/// The worst an administrator can do: nobody is left to settle it, and the others begin a new room.
+#[test]
+fn an_administrator_who_puts_the_founder_out_ends_the_room() {
+    for only_the_right in [false, true] {
+        let (mut ada, mut bob, mut cleo, room) = three(&relay());
+        cleo.says(&room, "said before");
+        ada.device.appoint(&room, "bob@example.net").unwrap();
+        let founder = ada.person(&room);
+        if only_the_right {
+            bob.device.streams().set_permissions(&room, &founder, &[Permission::Write]).unwrap();
+            ada.device.sync(&room).unwrap();
+            assert!(ada.device.dismiss(&room, "bob@example.net").is_err());
+        } else {
+            bob.device.streams().remove_person(&room, &founder).unwrap();
+            assert!(matches!(ada.device.sync(&room), Err(Error::Removed)));
+        }
+        cleo.device.sync(&room).unwrap();
+        assert_eq!(cleo.state(&room), State::Founderless);
+        assert!(matches!(cleo.device.say(&room, "on", None), Err(Error::Room(State::Founderless))));
+        assert_eq!(cleo.sees(&room), ["said before"]);
+    }
+}
+
+#[test]
+fn a_founder_whose_device_is_lost_comes_back_with_the_code() {
+    let relay = relay();
+    let (mut ada, mut bob) = (Person::new("ada@example.org", &relay), Person::new("bob@example.net", &relay));
+    ada.knows(&bob);
+    bob.knows(&ada);
+    let (room, code) = ada.device.found("Garden", None).unwrap();
+    comes(&mut ada, &mut bob, &room, "bob@example.net");
+    ada.says(&room, "before");
+    let lost = ada.device.streams().device_id(&room).unwrap().hex();
+
+    // A new device: a new key too, as the prototype has no way to take the old one along.
+    let mut new_ada = Person::new("ada@example.org", &relay);
+    new_ada.device.recover(&room, &code).unwrap();
+    assert_eq!(new_ada.sees(&room), ["before"]);
+    new_ada.knows(&bob);
+    new_ada.device.remove(&room, &lost).unwrap();
+    assert!(matches!(ada.device.sync(&room), Err(Error::Removed)));
+    new_ada.device.appoint(&room, "bob@example.net").unwrap();
+    new_ada.says(&room, "back again");
+    bob.device.sync(&room).unwrap();
+    assert_eq!(bob.sees(&room), ["before", "back again"]);
+    assert!(bob.manages(&bob, &room));
+    // Bob is warned, as with any other key under a known address.
+    let seen = bob.device.room(&room).unwrap();
+    assert!(seen.members.values().any(|member| member.standing == Standing::OtherKey));
+}
+
+/// Without device and code the founder is gone for good. Administrators carry on; without any, the members still write, but
+/// nobody comes in or is removed any more.
+#[test]
+fn without_the_founder_administrators_carry_on_and_without_them_the_members_stay_as_they_are() {
+    let relay = relay();
+    let (mut ada, mut bob, mut cleo, room) = three(&relay);
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    bob.device.sync(&room).unwrap();
+    drop(ada);
+    let mut dan = Person::new("dan@example.org", &relay);
+    bob.knows(&dan);
+    comes(&mut bob, &mut dan, &room, "dan@example.org");
+    assert!(bob.device.appoint(&room, "cleo@example.com").is_err());
+    drop(bob);
+    dan.says(&room, "just us");
+    cleo.device.sync(&room).unwrap();
+    cleo.says(&room, "yes");
+    dan.device.sync(&room).unwrap();
+    assert_eq!(dan.sees(&room), ["just us", "yes"]);
+    assert!(cleo.device.remove(&room, "dan@example.org").is_err());
+    assert!(cleo.device.invite(&room, "bob@example.net").is_err());
+}
+
+/// An invitation of one administrator is left over when another removes its guest.
+#[test]
+fn a_left_over_invitation_shows_also_after_another_administrator_removed_the_guest() {
+    let (mut ada, mut bob, mut cleo, room) = three(&relay());
+    ada.device.appoint(&room, "bob@example.net").unwrap();
+    let left_over = ada.device.invite(&room, "cleo@example.com").unwrap();
+    bob.device.remove(&room, "cleo@example.com").unwrap();
+    cleo.device.streams().forget(&room).unwrap();
+    cleo.device.join(&left_over).unwrap();
+    ada.device.sync(&room).unwrap();
+    cleo.device.sync(&room).unwrap();
+    ada.device.sync(&room).unwrap();
+    assert!(matches!(ada.device.say(&room, "secret", None), Err(Error::Stranger(who)) if who == "cleo@example.com"));
 }

@@ -42,7 +42,7 @@ ada new ada@example.org --relay $RELAY && ada card > ada.card
 bob new bob@example.net --relay $RELAY && bob card > bob.card
 ada contact bob.card && bob contact ada.card
 
-ada found Garden --key <founding key>  # prints the room
+ada found Garden --key <founding key>  # prints the room, and a secret code in case the device is lost
 ada invite <room> bob@example.net      # prints the invitation
 bob join <invitation>
 ada sync && bob sync
