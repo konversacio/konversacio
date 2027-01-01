@@ -15,7 +15,7 @@ use kernoid_core::log::{ChainProblem, DeviceId, EventHash};
 use kernoid_core::{Sha256Hash, SpaceId, base64url, from_base64url, random};
 use kernoid_crypt::RecoveryCode;
 use kernoid_crypt::pq::HybridKeys;
-use kernoid_crypt::stream::{Permission, PersonId, Roster};
+use kernoid_crypt::stream::{DeviceKeyId, Permission, PersonId, Roster};
 use kernoid_spaces::SyncError;
 use kernoid_spaces::store::{Backend as _, Store, StoreError};
 use kernoid_spaces::streams::{Streams, StreamsReport, invitation_id};
@@ -276,27 +276,73 @@ impl Device {
         self.set(Some(room), "introduced", &true.into())
     }
 
-    /// Says whose the person's other devices in a room are, which cannot prove it themselves: the key is here alone. Done for
-    /// those that have no card there, or one older than `card`.
-    fn vouch(&mut self, room: &SpaceId, card: &Card) -> Result<(), Error> {
+    /// The person's other devices in a room, and the card each has there.
+    fn others(&self, room: &SpaceId) -> Result<Vec<(DeviceKeyId, Option<Card>)>, Error> {
         let (me, here) = (self.streams.person(room)?, self.streams.device_id(room)?);
-        let others: Vec<_> = self.streams.roster(room)?.devices_of(&me).cloned().collect();
-        let others: Vec<_> = others.iter().filter(|other| other.id != here && !is_recovery(&other.device)).collect();
+        let roster = self.streams.roster(room)?;
+        let others: Vec<_> =
+            roster.devices_of(&me).filter(|other| other.id != here && !is_recovery(&other.device)).collect();
         if others.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let (seen, keys, stream) = (self.room(room)?, self.keys()?, self.streams.space_stream(room)?);
-        for other in others.iter().map(|other| other.id.hex()) {
-            let shown = seen.members.get(&other).and_then(|member| member.card.as_ref());
-            // One with another key is a device the person lost, or the one they came back from.
-            if shown.is_some_and(|shown| shown.person() != card.person() || shown.number() >= card.number()) {
-                continue;
+        let seen = self.room(room)?;
+        let card = |id: DeviceKeyId| seen.members.get(&id.hex()).and_then(|member| member.card.clone());
+        Ok(others.iter().map(|other| (other.id, card(other.id))).collect())
+    }
+
+    /// Says whose another device of the person is, which cannot prove it itself: the key is here alone.
+    fn speak_for(&mut self, room: &SpaceId, card: &Card, other: DeviceKeyId) -> Result<(), Error> {
+        let other = other.hex();
+        let proof = belongs(&self.keys()?, room, &other, now_ms())?;
+        let stream = self.streams.space_stream(room)?;
+        let says = Payload::Member { card: card.to_value(), proof, device: Some(other) };
+        self.streams.write_signed(room, &stream, &says)?;
+        Ok(())
+    }
+
+    /// Shows a newer card for the person's other devices, too.
+    fn vouch(&mut self, room: &SpaceId, card: &Card) -> Result<(), Error> {
+        for (other, shown) in self.others(room)? {
+            // One without a card waits for [`Device::confirm`]; one with another key is a device the person lost, or the one
+            // they came back from.
+            if shown.is_some_and(|shown| shown.person() == card.person() && shown.number() < card.number()) {
+                self.speak_for(room, card, other)?;
             }
-            let proof = belongs(&keys, room, &other, now_ms())?;
-            let says = Payload::Member { card: card.to_value(), proof, device: Some(other) };
-            self.streams.write_signed(room, &stream, &says)?;
         }
         Ok(())
+    }
+
+    /// The devices that came in with a link from the person at this one, who has not said yet that they are theirs.
+    pub fn unconfirmed(&self, room: &SpaceId) -> Result<Vec<DeviceKeyId>, Error> {
+        if self.streams.store().setting(None, "seed")?.is_none() {
+            return Ok(Vec::new());
+        }
+        Ok(self.others(room)?.into_iter().filter(|(_, card)| card.is_none()).map(|(other, _)| other).collect())
+    }
+
+    /// The number of this device in a room, which the person types at their other one ([`Device::confirm`]).
+    pub fn number(&self, room: &SpaceId) -> Result<String, Error> {
+        Ok(number(&self.streams.device_id(room)?))
+    }
+
+    /// Whether this device waits for the person to confirm it.
+    pub fn is_unconfirmed(&self) -> Result<bool, Error> {
+        Ok(self.own()?.is_none())
+    }
+
+    /// Says that the device with this number is the person's; the number is read from that device. Until then it is nobody's to
+    /// the others in the room, **but it is in the room and reads**: one that is not the person's has to be removed.
+    pub fn confirm(&mut self, room: &SpaceId, typed: &str) -> Result<(), Error> {
+        self.sync(room)?;
+        let card = self.card()?;
+        self.keys()?;
+        let typed: String = typed.chars().filter(|c| !c.is_whitespace()).collect();
+        for other in self.unconfirmed(room)? {
+            if number(&other).replace(' ', "") == typed {
+                return self.speak_for(room, &card, other);
+            }
+        }
+        Err(state("no device that waits has this number: if one waits all the same, it is not yours"))
     }
 
     /// On a device without the person's key: takes the card that the one with the key showed for it.
@@ -313,7 +359,8 @@ impl Device {
     }
 
     /// A link for another device of the same person, good once and for a day: [`Device::join`] takes it on a device that has no
-    /// card. It is a secret as an invitation is, and worth more: whoever uses it is this person in the room.
+    /// card. It is a secret as an invitation is: whoever uses it comes in and reads. They are this person only after
+    /// [`Device::confirm`].
     pub fn link(&mut self, room: &SpaceId) -> Result<String, Error> {
         self.writable(room)?;
         self.keys()?;
@@ -645,6 +692,31 @@ impl Device {
         Ok(bytes)
     }
 
+    /// Removes one device of somebody in the room, who lost it, and not the person. Gives the devices of theirs it had added: they
+    /// may be a thief's. Who may do it is as with [`Device::remove`].
+    pub fn remove_device(&mut self, room: &SpaceId, hash: &str) -> Result<Vec<String>, Error> {
+        self.sync(room)?;
+        let (rights, roster) = (self.managing(room)?, self.streams.roster(room)?);
+        let me = self.streams.person(room)?;
+        let seen = self.room(room)?;
+        if me != rights.founder && matches!(seen.state, State::Usurped | State::Founderless) {
+            return Err(Error::Room(seen.state));
+        }
+        let lost = roster.devices().find(|device| device.id.hex() == hash && !is_recovery(&device.device));
+        let lost = lost.ok_or_else(|| state(format!("there is no device {hash} in the room")))?;
+        if me != rights.founder && lost.person != me && rights.may_manage(&lost.person) {
+            return Err(state("only the founder may remove an administrator's device, and nobody the founder's"));
+        }
+        if roster.devices_of(&lost.person).filter(|device| !is_recovery(&device.device)).count() < 2 {
+            return Err(state("this is their only device: `remove` takes them out of the room"));
+        }
+        let added = roster.added_by(&lost.id);
+        let added = added.iter().filter(|id| roster.device(id).is_some_and(|device| device.person == lost.person));
+        let added = added.map(DeviceKeyId::hex).collect();
+        self.streams.remove_device(room, &lost.id)?;
+        Ok(added)
+    }
+
     /// Removes somebody from the room, by address or by a device's hash, with all their devices: nothing said from then
     /// on reaches them. What they have they keep. An administrator is removed by the founder alone, and so is everybody
     /// while the room stands still.
@@ -679,6 +751,16 @@ impl Device {
 /// Whether an invitation is for another device of the person who made it ([`Device::link`]).
 fn is_link(invitation: &str) -> bool {
     invitation.split_once('#').is_some_and(|(_, rest)| rest.split('.').nth(2) == Some("d"))
+}
+
+/// The number of a device: 24 digits of the hash of its key. Fewer would not do: who knows the number of somebody's device
+/// could make keys until one has the same.
+fn number(device: &DeviceKeyId) -> String {
+    let hash = device.0;
+    let high = hash[..16].iter().fold(0u128, |number, byte| number << 8 | u128::from(*byte));
+    let digits = format!("{:024}", high % 10u128.pow(24));
+    let groups: Vec<_> = (0..6).map(|group| &digits[group * 4..group * 4 + 4]).collect();
+    groups.join(" ")
 }
 
 /// The device of a recovery code, which never writes.

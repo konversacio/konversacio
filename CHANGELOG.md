@@ -16,6 +16,8 @@ What changes from release to release, newest first. The format follows
   only the founder may, until the founder dismisses, removes or forgives them; `sync` and `read` say so. Founding a room prints a code that brings the founder back when their device is lost.
 - `konversacio chat`: a conversation that goes on by itself. It shows what others write as it comes, sends what is typed, and goes on after
   the network was away.
-- `konversacio link`: another device of the same person in a room. The person's key stays on the first one.
+- `konversacio link`: another device of the same person in a room. The person's key stays on the first one, and the other device counts as theirs
+  once they have typed the number it shows (`confirm`).
+- `konversacio remove-device`: the founder or an administrator removes one lost device of somebody who stays in the room.
 - What is dated more than a day ahead is held back until its time has come and draws no clock along. `read`, `sync` and `chat` say
   whose it is and until when; the room goes on.

@@ -90,7 +90,8 @@ fn people_and_a_second_device_talk_while_one_line_is_cut() {
     let invitation = run(ada, &["invite", room, "bob@example.net"]).replace(&relay, &for_bob);
     run(bob, &["join", invitation.trim()]);
     let link = run(ada, &["link", room]);
-    run(phone, &["join", link.trim()]);
+    let joined = run(phone, &["join", link.trim()]);
+    let number = joined.trim().rsplit_once(": ").unwrap().1;
 
     // Nobody says `sync`: who is let in, and by whom, happens in the conversation.
     let mut at_bob = Chat::start("Bob", bob, room);
@@ -98,7 +99,13 @@ fn people_and_a_second_device_talk_while_one_line_is_cut() {
     let mut at_ada = Chat::start("Ada", ada, room);
     let mut at_phone = Chat::start("Ada's phone", phone, room);
     at_bob.sees(&["in the room: ", "ada@example.org (founder)", "bob@example.net"]);
-    at_phone.sees(&["in the room: ", "bob@example.net [key not known]"]);
+    at_phone.sees(&["this device waits for `confirm`", number]);
+    let asks = at_ada.sees(&["A DEVICE CAME IN WITH YOUR LINK"]);
+    assert!(!asks.contains(number), "{asks}");
+    at_ada.types("/confirm 0000 0000 0000 0000 0000 0000");
+    at_ada.sees(&["NOT SENT", "no device that waits has this number"]);
+    at_ada.types(&format!("/confirm {number}"));
+    at_phone.sees(&["in the room: ", "bob@example.net [key not known]", "ada@example.org (founder)"]);
     // Two devices under one address are told apart by their hashes.
     let here = at_bob.sees(&["in the room: ", "ada@example.org (founder) (", ", ada@example.org (founder) ("]);
     assert!(!here.contains("says nothing of who they are"), "{here}");

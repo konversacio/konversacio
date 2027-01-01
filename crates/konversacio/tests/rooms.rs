@@ -403,7 +403,7 @@ fn linked(person: &mut Person, room: &SpaceId) -> Person {
     other.device.join(&person.device.link(room).unwrap()).unwrap();
     assert!(other.device.sync(room).unwrap().waiting);
     assert_eq!(person.device.sync(room).unwrap().added.len(), 1);
-    person.device.sync(room).unwrap();
+    person.device.confirm(room, &other.device.number(room).unwrap()).unwrap();
     other.device.sync(room).unwrap();
     other
 }
@@ -478,13 +478,17 @@ fn a_linked_device_writes_only_once_it_is_known_whose_it_is() {
     let (mut ada, mut bob, room) = two(&relay());
     let mut tablet = Person::blank();
     tablet.device.join(&bob.device.link(&room).unwrap()).unwrap();
-    // Let in, but the program ended before it said whose the device is.
-    bob.device.streams().sync(&room).unwrap();
+    // Let in, but Bob has not said that it is his.
+    bob.device.sync(&room).unwrap();
     assert!(!tablet.device.sync(&room).unwrap().waiting);
     assert!(tablet.device.say(&room, "who am I?", None).is_err());
     bob.restart();
     bob.device.sync(&room).unwrap();
-    bob.device.sync(&room).unwrap();
+    assert_eq!(bob.device.unconfirmed(&room).unwrap(), [tablet.device.streams().device_id(&room).unwrap()]);
+    let number = tablet.device.number(&room).unwrap();
+    assert_eq!(number.split(' ').map(str::len).collect::<Vec<_>>(), [4; 6]);
+    bob.device.confirm(&room, &number.replace(' ', "")).unwrap();
+    assert!(bob.device.unconfirmed(&room).unwrap().is_empty());
     tablet.device.sync(&room).unwrap();
     tablet.says(&room, "I am Bob's");
     ada.device.sync(&room).unwrap();
@@ -492,6 +496,62 @@ fn a_linked_device_writes_only_once_it_is_known_whose_it_is() {
     assert_eq!(seen.members[&seen.messages[0].device].standing, Standing::Contact);
     // The link is used up.
     assert_eq!(ada.device.present(&room).unwrap().len(), 3);
+}
+
+/// Somebody else was faster with a link. The draft names the gap: they read until they are removed, but are nobody.
+#[test]
+fn whoever_uses_anothers_link_is_not_that_person() {
+    let (mut ada, mut bob, room) = two(&relay());
+    ada.says(&room, "said before");
+    let link = ada.device.link(&room).unwrap();
+    let (mut thief, mut phone) = (Person::blank(), Person::blank());
+    thief.device.join(&link).unwrap();
+    phone.device.join(&link).unwrap();
+    ada.device.sync(&room).unwrap();
+    thief.device.sync(&room).unwrap();
+    assert!(phone.device.sync(&room).unwrap().waiting);
+    assert_eq!(thief.sees(&room), ["said before"]);
+    // Ada types the number that her phone shows.
+    assert!(ada.device.confirm(&room, &phone.device.number(&room).unwrap()).is_err());
+    let text = json!({ "kind": "message", "text": "it is me, Ada" });
+    let stream = thief.device.streams().space_stream(&room).unwrap();
+    thief.device.streams().write_signed(&room, &stream, &text).unwrap();
+    bob.device.sync(&room).unwrap();
+    let seen = bob.device.room(&room).unwrap();
+    assert_eq!(seen.members[&seen.messages[1].device].standing, Standing::Unconfirmed);
+    let waits = ada.device.unconfirmed(&room).unwrap();
+    assert_eq!(waits.len(), 1);
+    assert_eq!(waits[0].hex(), seen.messages[1].device);
+    ada.device.remove_device(&room, &waits[0].hex()).unwrap();
+    assert!(matches!(thief.device.sync(&room), Err(Error::Removed)));
+    assert!(ada.device.unconfirmed(&room).unwrap().is_empty());
+}
+
+#[test]
+fn a_lost_device_is_removed_and_its_person_stays() {
+    let (mut ada, mut bob, mut cleo, room) = three(&relay());
+    let mut tablet = linked(&mut bob, &room);
+    let hash = |person: &mut Person| person.device.streams().device_id(&room).unwrap().hex();
+    let (of_ada, of_bob, of_tablet) = (hash(&mut ada), hash(&mut bob), hash(&mut tablet));
+    // Bob manages nothing, and neither does Cleo.
+    assert!(bob.device.remove_device(&room, &of_tablet).is_err());
+    assert!(cleo.device.remove_device(&room, &of_tablet).is_err());
+    ada.device.appoint(&room, "cleo@example.com").unwrap();
+    cleo.device.sync(&room).unwrap();
+    assert!(cleo.device.remove_device(&room, &of_ada).is_err());
+    // Of the one that added the other, that is told.
+    assert!(ada.device.remove_device(&room, &hash(&mut cleo)).is_err(), "her only device");
+    assert_eq!(cleo.device.remove_device(&room, &of_tablet).unwrap(), Vec::<String>::new());
+    assert!(matches!(tablet.device.sync(&room), Err(Error::Removed)));
+    bob.says(&room, "still here");
+    bob.device.sync(&room).unwrap();
+    ada.device.sync(&room).unwrap();
+    assert_eq!(ada.sees(&room), ["still here"]);
+    assert_eq!(ada.device.room(&room).unwrap().state, State::Open);
+
+    let other = hash(&mut linked(&mut bob, &room));
+    assert_eq!(ada.device.remove_device(&room, &of_bob).unwrap(), [other]);
+    assert!(matches!(bob.device.sync(&room), Err(Error::Removed)));
 }
 
 /// What a relay withholds shows only once something later of the same device arrives, and it is lost to this device even if

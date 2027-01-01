@@ -213,7 +213,7 @@ leaves or is removed by another program that does not keep to it – nobody is m
 A false clock is no breach: what it dates too far ahead is [held back](#events), and the room goes on.
 
 **OPEN**, for a person's devices: a link is for one room, and the contacts do not come with it; whoever does not manage the room cannot
-remove a device of their own that is lost, and the founder can only remove the person with all devices.
+remove a device of their own that is lost: they ask the founder or an administrator, who has to make sure that it is not the thief who asks.
 
 **OPEN**, for the room as a whole: leaving; renaming; how the others
 learn of a wrong guest; how to treat a device that never proves whose it is – today it is shown as unconfirmed, and writing goes on; a card that expires
@@ -298,8 +298,8 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 | A member's clock is ahead by up to a day | **whatever the others write after they saw it carries that time too**; a counter still keeps the order | tested |
 | A device comes in and dates the event that says who it is far ahead | it is shown as unconfirmed, and with it that something is held back; writing goes on, as with a device that says nothing | read in the code, not tested |
 | A person writes on two devices, both without a network | both come in, and everybody sees the same person | tested |
-| A linked device is lost | the founder or an administrator removes it among their own; it gets nothing new and never had the key | tested |
-| Somebody else uses a link | **they are that person in the room** and read the past, until the device is removed; the one that made the link counts it as let in and shows it in the room | read in the code, not tested |
+| A linked device is lost | the founder or an administrator removes it, and the person stays; it gets nothing new and never had the key | tested |
+| Somebody else uses a link | **they have read everything said before**, and read on until they are removed. They are not that person: the device that made the link asks for the number and does not speak for them, so the others see a device that says nothing of who it is | tested |
 | The relay withholds an event | nothing shows it until a later one of the same device arrives; then the gap is shown and stays. **The event is not fetched again**, even if the relay gives it out later | tested |
 | The relay withholds the newest events for good | nobody is told. Signed statements of what a device holds (KPR 0013, 3) could show it once three people are in a room; edition 0 does not use them | OPEN |
 | The relay hides from a member that somebody was removed | **that member goes on writing with the old key**, which the one who was removed has. Together with the relay they could read it; an honest relay gives them nothing | tested, but for the reading |
@@ -313,7 +313,10 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 - It has not been reviewed. Do not use it for anything that matters.
 - It does not encrypt what it keeps on the disk.
 - It does not notify. `sync` fetches once; `chat` asks the relay again and again while it runs, every 2 to 15 seconds, as the relay
-  does not call. Each time costs about 52 KB, also if there is nothing new: some 13 MB an hour while nobody writes.
+  does not call. Each time costs 36 to 53 KB, also if there is nothing new, as the last entry and the last event come once more: 9 to 13 MB an
+  hour while nobody writes.
+- It lets in whoever comes with a link, and asks only then: the person types the number that the other device shows, 24 digits of its
+  key's hash. Before that the first device does not speak for it.
 - It does not check that an address belongs to somebody.
 - It has the person's key on one device alone. Only the founder of a room has a way back into it if that is lost, and with a new key.
 - It links another device for one room at a time, and that one does not know the contacts: they are taken there once more.

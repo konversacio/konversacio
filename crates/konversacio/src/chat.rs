@@ -215,6 +215,9 @@ impl Chat<'_> {
         if command.starts_with('/') {
             return self.device.say(self.id, command, None).map(drop);
         }
+        if let Some(number) = command.strip_prefix("confirm ") {
+            return self.device.confirm(self.id, number);
+        }
         let mut words = command.splitn(3, char::is_whitespace);
         match (words.next(), words.next(), words.next().map(str::trim)) {
             (Some("reply"), Some(to), Some(text)) => {
@@ -226,7 +229,7 @@ impl Chat<'_> {
                 self.device.react(self.id, to, sign, false).map(drop)
             }
             _ => Err(wrong(
-                "there is /reply <message> <text>, /react <message> <sign> and /quit; // begins a message with a slash",
+                "there is /reply <message> <text>, /react <message> <sign>, /confirm <number> and /quit; // begins a message with a slash",
             )),
         }
     }

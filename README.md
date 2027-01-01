@@ -54,11 +54,13 @@ What is typed is sent, and what others write appears as it comes. Without a netw
 `/reply <message> <text>` answers, `/react <message> <sign>` sets a sign, `/quit` or Ctrl+D ends. `say`, `sync` and `read` do the
 same step by step.
 
-Another device of yours is a folder in which no card was made. The link is a secret: whoever has it is you in this room.
+Another device of yours is a folder in which no card was made. The link is a secret: whoever uses it reads the
+room. The other device shows a number; type it at the first one, and the device is yours.
 
 ```sh
 ada link <room>                        # prints the link
-target/debug/konversacio --dir ada-phone join <link>
+target/debug/konversacio --dir ada-phone join <link>     # prints the number
+ada sync && ada confirm <room> <number>
 target/debug/konversacio --dir ada-phone chat <room>
 ```
 

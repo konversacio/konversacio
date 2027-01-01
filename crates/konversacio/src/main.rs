@@ -71,9 +71,15 @@ kernoid_runtime::commands! {
         Dismiss { room: String, who: String },
         /// An invitation for a contact: a secret, good once and for a day.
         Invite { room: String, address: String },
-        /// A link for another device of yours, where you have no card yet: a secret, good once and for a day. Whoever has it is you
-        /// in this room.
+        /// A link for another device of yours, where you have no card yet: a secret, good once and for a day. Whoever uses it
+        /// reads this room.
         Link { room: String },
+        /// Say that a device that came in with your link is yours, with the number it shows.
+        Confirm {
+            room: String,
+            #[arg(required)]
+            number: Vec<String>,
+        },
         /// Come into a room with an invitation, or with a link from your other device.
         Join {
             #[arg(secret)]
@@ -115,6 +121,8 @@ kernoid_runtime::commands! {
         Save { room: String, message: String, to: PathBuf },
         /// Remove somebody from a room, by address or by the device `read` names.
         Remove { room: String, who: String },
+        /// Remove one device of somebody who lost it, by the hash `read` names. Ask them in another way: a thief can ask, too.
+        RemoveDevice { room: String, device: String },
     }
 }
 
@@ -203,9 +211,18 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
         }
         Command::Invite { room, address } => format!("{}\n", device.invite(&find(&room)?, &address)?),
         Command::Link { room } => format!("{}\n", device.link(&find(&room)?)?),
+        Command::Confirm { room, number } => {
+            device.confirm(&find(&room)?, &number.concat())?;
+            "confirmed: it is yours to everybody in the room\n".into()
+        }
         Command::Join { invitation } => {
             let room = device.join(&invitation)?;
-            format!("{room}\nwaiting: the device this came from has to synchronise, then you\n")
+            let number = if device.is_unconfirmed()? {
+                format!("the number of this device, for `confirm` at your other one: {}\n", device.number(&room)?)
+            } else {
+                String::new()
+            };
+            format!("{room}\nwaiting: the device this came from has to synchronise, then you\n{number}")
         }
         Command::Rooms => {
             let (rooms, waiting) = device.rooms()?;
@@ -241,7 +258,8 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
                             if matches!(view.room.state, State::Usurped | State::Founderless) {
                                 text += &format!("\n    {}", view.room.state);
                             }
-                            view.held_back().iter().for_each(|held| text += &format!("\n    {held}"));
+                            let more = view.unconfirmed().into_iter().chain(view.held_back());
+                            more.for_each(|more| text += &format!("\n    {more}"));
                         }
                         text.push('\n');
                     }
@@ -293,6 +311,11 @@ fn run(dir: &Path, command: Command) -> Result<String, Error> {
         Command::Remove { room, who } => {
             device.remove(&find(&room)?, &who)?;
             "removed\n".into()
+        }
+        Command::RemoveDevice { room, device: lost } => {
+            let added = device.remove_device(&find(&room)?, &lost)?;
+            let warn = |hash| format!("it had added this one: remove it, too, if it is not theirs: {hash}\n");
+            format!("removed\n{}", added.iter().map(warn).collect::<String>())
         }
     })
 }

@@ -44,6 +44,10 @@ pub struct View {
     founded: bool,
     incomplete: BTreeSet<String>,
     held: Vec<HeldBack>,
+    /// Devices that came in with a link of the person at this one, and are not confirmed.
+    unconfirmed: Vec<String>,
+    /// The number of this device, while it waits to be confirmed.
+    number: Option<String>,
 }
 
 impl View {
@@ -58,6 +62,8 @@ impl View {
             founded: rights.founder == device.person(id)?,
             incomplete: device.incomplete(id)?,
             held: device.held_back(id)?,
+            unconfirmed: device.unconfirmed(id)?.iter().map(|other| other.hex()).collect(),
+            number: if device.is_unconfirmed()? { Some(device.number(id)?) } else { None },
         })
     }
 
@@ -113,6 +119,17 @@ impl View {
         self.held.iter().map(tell).collect()
     }
 
+    /// Devices of one person that wait for a word from that person: here, or at the other device.
+    pub fn unconfirmed(&self) -> Vec<String> {
+        let mine = |number: &String| format!("this device waits for `confirm` at your other one; its number: {number}");
+        let theirs = |device: &String| {
+            format!(
+                "A DEVICE CAME IN WITH YOUR LINK and reads this room. Is it yours? `confirm` it with the number it shows; if not, whoever manages the room has to take it out: `remove-device` {device}"
+            )
+        };
+        self.number.iter().map(mine).chain(self.unconfirmed.iter().map(theirs)).collect()
+    }
+
     /// What whoever reads the room has to know about it.
     pub fn notices(&self) -> Vec<String> {
         let mut notices = Vec::new();
@@ -126,6 +143,7 @@ impl View {
         notices.extend(
             self.incomplete.iter().map(|device| format!("SOMETHING IS MISSING of what {} wrote", self.who(device))),
         );
+        notices.extend(self.unconfirmed());
         notices.extend(self.held_back());
         notices
     }
