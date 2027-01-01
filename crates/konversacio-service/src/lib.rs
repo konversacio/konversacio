@@ -4,14 +4,14 @@
 //!
 //! What is written without a network waits on the device; [`Device::sync`] sends it and fetches what others wrote.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use kernoid_blob::{BlobError, FolderBlobs};
-use kernoid_core::log::{DeviceId, EventHash};
+use kernoid_core::log::{ChainProblem, DeviceId, EventHash};
 use kernoid_core::{Sha256Hash, SpaceId, base64url, from_base64url, random};
 use kernoid_crypt::pq::HybridKeys;
 use kernoid_spaces::SyncError;
@@ -57,7 +57,10 @@ impl fmt::Display for Error {
             Self::Room(state) => write!(f, "cannot write here: {state}"),
             Self::Removed => write!(f, "this device was removed from the room; it keeps what it had"),
             Self::Stranger(who) => {
-                write!(f, "{who} came in with an invitation made for somebody else: remove them before writing on")
+                write!(
+                    f,
+                    "{who} came in with an invitation that was not theirs or no longer holds: remove them before writing on"
+                )
             }
             Self::State(why) => f.write_str(why),
         }
@@ -243,13 +246,14 @@ impl Device {
         let text = self.streams.invite(room, true)?;
         let id = invitation_id(&text).ok_or_else(|| state("the invitation cannot be read"))?;
         let mut made = self.invitations(room, "invitations")?;
-        made.insert(id.hex(), contact.person());
+        made.insert(id.hex(), Some(contact.person()));
         self.set(Some(room), "invitations", &serde_json::to_value(made).expect("JSON"))?;
         Ok(text)
     }
 
-    /// Hexadecimal hashes and the persons they stand for.
-    fn invitations(&self, room: &SpaceId, key: &str) -> Result<BTreeMap<String, Sha256Hash>, Error> {
+    /// Hexadecimal hashes – of invitations, or of devices that came in with one – and the persons invited; none for
+    /// somebody who was removed since.
+    fn invitations(&self, room: &SpaceId, key: &str) -> Result<BTreeMap<String, Option<Sha256Hash>>, Error> {
         let Some(value) = self.setting(Some(room), key)? else { return Ok(BTreeMap::new()) };
         serde_json::from_value(value).map_err(|e| state(format!("the setting {key}: {e}")))
     }
@@ -303,6 +307,18 @@ impl Device {
         let known =
             Known { room, founder: &founder, me: self.card()?.person(), contacts: &contacts, invited: &invited };
         Ok(Room::of(&self.streams.signed_events(room, &stream)?, &known))
+    }
+
+    /// The devices something of which did not arrive here although something later did: the relay withheld it, or the
+    /// device wrote two histories. What a relay withholds at the end nobody can see.
+    pub fn incomplete(&self, room: &SpaceId) -> Result<BTreeSet<String>, Error> {
+        let problems = self.streams.log(room, &self.streams.space_stream(room)?)?.verify();
+        let device = |problem: ChainProblem| match problem {
+            ChainProblem::Gap { device, .. }
+            | ChainProblem::Fork { device, .. }
+            | ChainProblem::BrokenLink { device, .. } => device.to_string(),
+        };
+        Ok(problems.into_iter().map(device).collect())
     }
 
     /// The hashes of the devices that are in the room now.
@@ -397,7 +413,20 @@ impl Device {
         match persons.as_slice() {
             [] => Err(state(format!("{who} is not in the room"))),
             [person] if *person == me => Err(state("leaving a room is not in this prototype")),
-            [person] => Ok(self.streams.remove_person(room, person)?),
+            [person] => {
+                // An invitation cannot be withdrawn. One made for them before no longer brings them in unnoticed.
+                let mut made = self.invitations(room, "invitations")?;
+                let gone: BTreeSet<_> = roster
+                    .devices()
+                    .filter(|device| device.person == *person)
+                    .filter_map(|device| seen.members.get(&device.id.hex())?.card.as_ref().map(Card::person))
+                    .collect();
+                for invited in made.values_mut().filter(|invited| invited.is_some_and(|one| gone.contains(&one))) {
+                    *invited = None;
+                }
+                self.set(Some(room), "invitations", &serde_json::to_value(made).expect("JSON"))?;
+                Ok(self.streams.remove_person(room, person)?)
+            }
             _ => Err(state(format!("several people in the room say they are {who}: name the device instead"))),
         }
     }

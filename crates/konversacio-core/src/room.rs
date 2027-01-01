@@ -127,7 +127,7 @@ pub enum Standing {
     OtherKey,
     /// The device has not proved whose it is.
     Unconfirmed,
-    /// Came in with an invitation that was made for somebody else.
+    /// Came in with an invitation that was made for somebody else, or that no longer holds.
     NotInvited,
 }
 
@@ -220,8 +220,9 @@ pub struct Known<'a> {
     pub me: Sha256Hash,
     /// The people known here.
     pub contacts: &'a Contacts,
-    /// The devices that came in with an invitation from here, and the person it was made for.
-    pub invited: &'a BTreeMap<String, Sha256Hash>,
+    /// The devices that came in with an invitation from here, and the person it was made for; none if that one was
+    /// removed after it was made.
+    pub invited: &'a BTreeMap<String, Option<Sha256Hash>>,
 }
 
 /// A room as a device sees it.
@@ -328,7 +329,7 @@ impl Room {
         let person = card.person();
         let standing = if person == known.me {
             Standing::Me
-        } else if known.invited.get(device).is_some_and(|invited| *invited != person) {
+        } else if known.invited.get(device).is_some_and(|invited| *invited != Some(person)) {
             Standing::NotInvited
         } else if known.contacts.at(card.address()).is_some_and(|contact| contact.person() != person) {
             Standing::OtherKey

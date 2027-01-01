@@ -5,7 +5,7 @@ nav_order: 3
 
 # Protocol, edition 0
 
-A draft of 31 December 2026. Edition 0 is an experiment: it promises nothing, no later edition has to read it, and nobody
+A draft of 1 January 2027. Edition 0 is an experiment: it promises nothing, no later edition has to read it, and nobody
 outside the project has reviewed it. The prototype in this repository does what is written here.
 
 - **Decided** – the maintainers have settled it.
@@ -16,8 +16,10 @@ What is not marked is a proposal.
 
 ## The cut
 
-**Decided:** konversacio is a protocol that anybody may implement; a room is private, a team's or public; there is never a
-silent fallback to a weaker way; the specification appears in whole editions, and a room names the one it follows.
+**Decided:** konversacio is a protocol that anybody may implement; the specification appears in whole editions, and a room names
+the one it follows.
+
+**Proposal**, still to be confirmed: a room is private, a team's or public; there is never a silent fallback to a weaker way.
 
 **Proposal:** edition 0 knows one kind of room, the team room, and one way, the encrypted *space*. A team room is the only
 kind whose promise can be kept with a server of today, because there the server may know who is a member. One way without a
@@ -37,11 +39,12 @@ devices of one person, and rights within a room.
 - A key is named by the SHA-256 hash of its public part.
 
 The exact bytes are defined by kernoid's records on
-[streams](https://github.com/kernoid/kernoid/blob/main/kpr/0012-streams.md) (KPR 0012) and
-[signed events](https://github.com/kernoid/kernoid/blob/main/kpr/0013-signed-events.md) (KPR 0013), as of kernoid 0.13.3.
+[streams](https://github.com/kernoid/kernoid/blob/v0.13.3/kpr/0012-streams.md) (KPR 0012) and
+[signed events](https://github.com/kernoid/kernoid/blob/v0.13.3/kpr/0013-signed-events.md) (KPR 0013), as of kernoid 0.13.3.
 
-**OPEN:** nothing in the specification may need kernoid (decided), so an edition has to write these forms down itself or refer
-to a fixed version of an open text. This draft does neither yet: it cannot be implemented from this page alone.
+**Proposal:** edition 0 refers to these two texts in this fixed version. Nothing in the specification may need kernoid (decided):
+both are open and can be implemented without it, but it takes three texts instead of one. Before edition 1 the forms are to be
+written down here.
 
 ## Contact card
 
@@ -108,10 +111,11 @@ A room is one space with one stream of events.
 - **Members.** Before it says anything, each device writes an event `member` with the person's `card` and a `proof`: an event of the kind
   `belongs`, signed with the key on the card, that names the room and the device. The proof is worth nothing in another room
   or for another device. A device cannot change to another person.
-- **Coming in.** The founder makes an invitation for one contact. It is a secret, good once and for 24 hours, and goes to the
+- **Coming in.** (Not decided: that it is the founder alone who invites and removes is how the prototype came out.) The founder makes an invitation for one contact. It is a secret, good once and for 24 hours, and goes to the
   contact over a way nobody else reads. The guest comes in when the founder synchronises, and may write, but not invite.
 - **Wrong guest.** The invitation itself does not know whom it is for. If somebody else uses it, the founder's device
-  notices by the card, says so and writes nothing more until they are removed. The others are not told.
+  notices by the card, says so and writes nothing more until they are removed. The others are not told. An invitation cannot be
+  withdrawn either: whoever was removed can come back with one that was left over, and is then treated as a wrong guest.
 - **Removing.** The founder removes somebody. The key of the room changes, and what is written from then on does not reach the one who was removed. What
   they have they keep.
 
@@ -133,6 +137,8 @@ while its owner is in the room, which is not noticed there today.
   same events see the same room.
 - **Late.** An event that arrives late takes its place by its time, which can be above what somebody has read already.
 - **Twice.** The same event twice is one event.
+- **Gaps.** Each device numbers its events. If one is missing and a later one is here, the program says whose words are
+  incomplete, for as long as they are.
 - **Missing.** An answer to an event that is not here is shown, and says so. A reaction waits for its message.
 - **Unknown.** An event of an unknown kind is shown by its `text`, if it has one. Every new kind should bring a `text`.
 - **Foreign words.** Names, texts and media types are somebody else's words. A program removes what would steer a terminal or
@@ -168,10 +174,15 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 | The relay delivers something twice | it is there once | tested |
 | Somebody was offline | their events take their place by time | tested |
 | A member signs a second beginning of the room | it is ignored | tested |
-| The founder signs two beginnings | the room is disputed | not tested |
-| A member dates an event back | it stands among older ones; nobody is told | not tested |
-| A member's clock says the last possible millisecond | **whatever the others write after they saw it carries that time too: times are worth nothing from then on, and only a counter keeps the order** | tested |
-| The relay withholds events | nobody can be sure to notice; a gap in a device's chain may show it | OPEN |
+| The founder signs two beginnings | the room is disputed | tested |
+| A member dates an event back | it stands among older ones; nobody is told | tested |
+| A member's clock is ahead, by a year or to the last possible millisecond | **whatever the others write after they saw it carries that time too**; a counter still keeps the order | tested |
+| A member sets the last possible counter as well | **what is said from then on has no order any more**: it stands by hash | tested |
+| The relay withholds an event | nothing shows it until a later one of the same device arrives; then the gap is shown and stays. **The event is not fetched again**, even if the relay gives it out later | tested |
+| The relay withholds the newest events for good | nobody is told. Signed statements of what a device holds (KPR 0013, 3) could show it once three people are in a room; edition 0 does not use them | OPEN |
+| The relay hides from a member that somebody was removed | **that member goes on writing with the old key**, which the one who was removed has. Together with the relay they could read it; an honest relay gives them nothing | tested, but for the reading |
+| Somebody who was removed uses an invitation that was left over | they come in and read the past; the founder's device names them and stops writing | tested |
+| Somebody who was removed writes on with the relay's help | it can be passed off as written before the removal | read in KPR 0012, not tested |
 | A device is stolen | the thief reads the whole past and writes as its owner until the device is removed | not tested |
 | A person's key is stolen | the thief can sign new cards; nothing revokes the key | OPEN |
 
@@ -187,24 +198,28 @@ konversacio has no server of its own in edition 0; the relay is the only one.
 
 ## Compared with others
 
-Read on 31 December 2026: [RFC 9420](https://www.rfc-editor.org/rfc/rfc9420) (MLS),
-[RFC 9750](https://www.rfc-editor.org/rfc/rfc9750) (its architecture),
-[draft-ietf-mimi-protocol-07](https://www.ietf.org/archive/id/draft-ietf-mimi-protocol-07.txt),
-[draft-ietf-mimi-content-10](https://www.ietf.org/archive/id/draft-ietf-mimi-content-10.txt),
-[draft-ietf-mimi-room-policy-04](https://www.ietf.org/archive/id/draft-ietf-mimi-room-policy-04.txt) and the Matrix
-specification v1.20 ([servers](https://spec.matrix.org/v1.20/server-server-api/),
-[clients](https://spec.matrix.org/v1.20/client-server-api/)). Only the parts that matter here were read, not every text as a
-whole. The MIMI texts are drafts and will change.
+Read on 31 December 2026 and 1 January 2027: [RFC 9420](https://www.rfc-editor.org/rfc/rfc9420) (MLS),
+[RFC 9750](https://www.rfc-editor.org/rfc/rfc9750) (its architecture), the MIMI drafts
+[protocol 07](https://www.ietf.org/archive/id/draft-ietf-mimi-protocol-07.txt),
+[content 10](https://www.ietf.org/archive/id/draft-ietf-mimi-content-10.txt) and
+[room policy 04](https://www.ietf.org/archive/id/draft-ietf-mimi-room-policy-04.txt), and Matrix v1.20
+([servers](https://spec.matrix.org/v1.20/server-server-api/), [clients](https://spec.matrix.org/v1.20/client-server-api/), [room version 12](https://spec.matrix.org/v1.20/rooms/v12/),
+[Megolm](https://spec.matrix.org/v1.20/olm-megolm/megolm/)). The sections named below were read, not every text as a whole. The MIMI texts are drafts and
+will change. What others' programs really do was not tried.
 
 | | Edition 0 | MLS | MIMI | Matrix |
 |---|---|---|---|---|
 | What it is | card, room, events over one encrypted space | keys and encryption for a group | rooms between providers, encrypted with MLS | rooms shared by servers, with optional encryption |
-| Who puts events in order | every device, by time and hash | changes of the group go in epochs, one after the other | the hub, one provider per room | the servers: events form a graph, and state resolution settles conflicts |
-| Who knows the members | the relay knows the devices | depends on its use; the texts warn that servers may learn them (RFC 9750, 8.4.3.2) | the hub keeps the list of participants; in minimal metadata rooms (section 6) only pseudonyms | the servers in the room |
-| After a key is stolen | the whole past can be read | old messages stay closed once old keys are deleted, and the group heals after an update (RFC 9420, 16.6) | as MLS | **OPEN:** not read closely enough |
-| What newcomers read | everything | nothing from before by itself | set by the room's policy (room policy, 6.6) | set by the room's history visibility; for encrypted rooms **OPEN** |
-| Coming in | a secret, not bound to a person | being added with a key package | being added, or by policy; the draft still lacks knocking and invitations (1.1) | invitation, knocking or open, by the room's join rule |
-| If the server is gone | no new messages; the devices keep the past | not its subject | the hub is needed | the other servers go on |
+| Who puts events in order | every device, by the writers' times and the hash | changes of the group go in epochs, one after the other | the hub, by the time it accepted them; it could change the order (content, 3.4 and 4.2) | the servers: events form a graph, and [state resolution](https://spec.matrix.org/v1.20/rooms/v12/#state-resolution) settles conflicts |
+| A member's false clock | spoils the time of all | not its subject | changes nothing: the hub's time counts | the order follows from the graph; how programs show a false time was not looked at (**OPEN**) |
+| Who knows the members | the relay knows the devices | depends on its use; servers may learn them (RFC 9750, 8.4.3.2) | the hub keeps the list of participants (protocol, 4.3.1); in minimal metadata rooms only pseudonyms, but how their keys are managed is not written yet (6.1) | the servers in the room |
+| After a key is stolen: the past | the whole past can be read | closed, once old keys are deleted (RFC 9420, 16.6) | as MLS | readable as far back as the stolen state of a session goes ([partial forward secrecy](https://spec.matrix.org/v1.20/olm-megolm/megolm/#partial-forward-secrecy)) |
+| After a key is stolen: the future | readable until the device is removed | closed after an update of the one concerned | as MLS | readable until the next session; by default a new one begins after a week or 100 messages, and when somebody leaves ([rotation](https://spec.matrix.org/v1.20/client-server-api/#mmegolmv1aes-sha2)) |
+| What newcomers read | everything | nothing from before by itself | nothing, unless the room's policy lets members share it, with a limit in time (room policy, 6.6) | set by the [history visibility](https://spec.matrix.org/v1.20/client-server-api/#room-history-visibility), by default everything; in encrypted rooms the keys are marked as [shareable](https://spec.matrix.org/v1.20/client-server-api/#shareable-encryption-sessions) to match |
+| Coming in | a secret, not bound to a person | being added with a key package | being added, or by policy; [consent](https://www.ietf.org/archive/id/draft-ietf-mimi-protocol-07.txt) can be asked for first (protocol, 8); knocking and invitations are still missing (1.1), links to join are in the room policy (6.2) | public, invitation, knocking, or on a condition such as being in another room ([join rules](https://spec.matrix.org/v1.20/client-server-api/#mroomjoin_rules)) |
+| Somebody removed writes on | an honest relay refuses it; with the relay's help it can be passed off as written before the removal (KPR 0012, security considerations) | not possible in the new epoch | as MLS | servers accept the event but need not show it ([soft failure](https://spec.matrix.org/v1.20/server-server-api/#soft-failure)) |
+| Everybody has the same events | not assured; gaps in the chain of a device are shown | the members agree on the state of the group, not on every message | a hub can change the order; finding out takes confirmations (content, 4.2) | missing events can be [asked for again](https://spec.matrix.org/v1.20/server-server-api/#backfilling-and-retrieving-missing-events); Megolm itself [does not assure it](https://spec.matrix.org/v1.20/olm-megolm/megolm/#lack-of-transcript-consistency) |
+| If the server is gone | no new messages; the devices keep the past | not its subject | the hub orders and distributes, so the room stands still | the other servers go on |
 
 **What follows (proposals):**
 
@@ -212,12 +227,17 @@ whole. The MIMI texts are drafts and will change.
   and pseudonyms. **OPEN:** which.
 - MIMI's content format already describes replies, reactions, edits, deletions and attachments. Before edition 1 it should
   be checked whether konversacio can take it over instead of its own events.
+- Times need a witness. MIMI takes the hub's, which the hub can falsify; edition 0 takes the writer's, which every member can. To be
+  checked: keep the writer's time, and let a device refuse what lies far ahead of its own clock.
+- What is missing has to be asked for again, as Matrix does.
+- An invitation should be bound to a key, so that nobody else can use it. MIMI's consent is worth a look for who may invite whom.
 - The single relay is a weakness that MIMI's hub shares and Matrix does not have.
 
 ## Open for the maintainers
 
 1. Is the team room over a space the right first cut, and edition 0 an experiment without promises?
 2. The licences: CC BY 4.0 for this text, MIT for the libraries.
-3. May an edition refer to kernoid's records in a fixed version, or does it write everything down itself?
-4. MLS or spaces for private rooms, and with that perhaps for all.
-5. Who decides on an edition (see the [design notes](design.md)).
+3. May edition 0 refer to kernoid's records in a fixed version?
+4. Who may invite and remove: the founder alone, or others whom the founder names?
+5. MLS or spaces for private rooms, and with that perhaps for all.
+6. Who decides on an edition (see the [design notes](design.md)).

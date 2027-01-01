@@ -278,12 +278,15 @@ fn read(device: &Device, id: &kernoid_core::SpaceId) -> Result<String, Error> {
             Standing::Unknown => " [key not known]",
             Standing::OtherKey => " [NOT THE KEY YOU KNOW]",
             Standing::Unconfirmed => " [says nothing of who they are]",
-            Standing::NotInvited => " [CAME IN WITH ANOTHER'S INVITATION]",
+            Standing::NotInvited => " [CAME IN WITH AN INVITATION THAT WAS NOT THEIRS]",
         };
         format!("{name}{mark}")
     };
     let here: Vec<_> = present.iter().map(|device| who(device)).collect();
     text += &format!("in the room: {}\n", here.join(", "));
+    for device in device.incomplete(id)? {
+        text += &format!("SOMETHING IS MISSING of what {} wrote\n", who(&device));
+    }
     for message in &room.messages {
         let gone = if present.contains(&message.device) { "" } else { " (no longer in the room)" };
         let body = match &message.body {

@@ -2,9 +2,10 @@
 //! Rooms of two and three people on devices of their own over a real relay in this process, with a network that can be
 //! switched off, that says everything twice, and with people who do not keep to the rules.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 
 use kernoid_core::SpaceId;
 use kernoid_core::log::{Event, Hlc};
@@ -13,13 +14,40 @@ use konversacio_core::DOMAIN;
 use konversacio_core::contact::{Refused, Taken};
 use konversacio_core::room::{Body, Payload, Room, Standing, State};
 use konversacio_service::{Device, Error};
-use serde_json::json;
+use serde_json::{Value, json};
 
-/// A network that can be off, or deliver every request twice.
+/// A network that can be off, or deliver every request twice – and a relay that does not hand out everything.
 #[derive(Default)]
 struct Network {
     off: AtomicBool,
     twice: AtomicBool,
+    /// From now on, what is new is withheld.
+    withholds: AtomicBool,
+    /// The positions withheld so far; they stay so until this is emptied.
+    withheld: Mutex<BTreeSet<i64>>,
+    /// The relay keeps to itself that the roster has changed.
+    old_roster: AtomicBool,
+}
+
+impl Network {
+    /// What a relay that lies makes of its answer.
+    fn answer(&self, url: &str, body: Vec<u8>) -> Vec<u8> {
+        let Ok(mut answer) = serde_json::from_slice::<Value>(&body) else { return body };
+        if url.contains("/roster?") && self.old_roster.load(Ordering::SeqCst) {
+            // The first is the last one the device knows; it is asked for again.
+            answer.as_array_mut().unwrap().truncate(1);
+        } else if url.ends_with("/follow") {
+            let mut withheld = self.withheld.lock().unwrap();
+            for stream in answer["streams"].as_object_mut().unwrap().values_mut() {
+                let Some(records) = stream["records"].as_array_mut() else { continue };
+                if self.withholds.load(Ordering::SeqCst) {
+                    withheld.extend(records.iter().skip(1).map(|record| record["position"].as_i64().unwrap()));
+                }
+                records.retain(|record| !withheld.contains(&record["position"].as_i64().unwrap()));
+            }
+        }
+        answer.to_string().into_bytes()
+    }
 }
 
 struct Wire(Arc<Network>, Arc<dyn Transport>);
@@ -45,7 +73,8 @@ impl Transport for Wire {
             // The answer got lost, and the sender's network tries again.
             self.1.send(method, url, headers, body.clone())?;
         }
-        self.1.send(method, url, headers, body)
+        let (status, answer) = self.1.send(method, url, headers, body)?;
+        Ok((status, if status == 200 { self.0.answer(url, answer) } else { answer }))
     }
 }
 
@@ -264,21 +293,134 @@ fn a_kind_nobody_knows_is_shown_by_its_text_and_a_false_beginning_is_ignored() {
     assert_eq!(seen.messages[1].reply, Some((missing, false)));
 }
 
-/// A member whose clock says the last millisecond there is takes the order from all that follows. A gap of the draft
-/// and of what is below; `docs/protocol.md` names it.
-#[test]
-fn a_clock_at_the_end_of_time_draws_every_later_event_there() {
-    const LAST_MS: u64 = (1 << 53) - 1;
-    let (mut ada, mut bob, room) = two(&relay());
+/// Bob's program writes an event with a time of his choice, and Ada gets it.
+fn lies_about_the_time(bob: &mut Person, ada: &mut Person, room: &SpaceId, wall_ms: u64, counter: u32) {
     let streams = bob.device.streams();
-    let stream = streams.space_stream(&room).unwrap();
-    let (seq, prev) = streams.log(&room, &stream).unwrap().chain_head(streams.device_name());
-    let time = Hlc { wall_ms: LAST_MS, counter: 0, device: streams.device_name().clone() };
+    let stream = streams.space_stream(room).unwrap();
+    let (seq, prev) = streams.log(room, &stream).unwrap().chain_head(streams.device_name());
+    let time = Hlc { wall_ms, counter, device: streams.device_name().clone() };
     let event = Event::new(time, seq, prev, &json!({ "kind": "nothing" })).unwrap();
     streams.write_events(&[(room.clone(), stream, event)]).unwrap();
+    ada.device.sync(room).unwrap();
+}
+
+const LAST_MS: u64 = (1 << 53) - 1;
+
+/// A member whose clock is ahead draws the clocks of all others along. A gap of the draft and of what is below;
+/// `docs/protocol.md` names it.
+#[test]
+fn a_false_clock_of_one_member_is_everybodys_from_then_on() {
+    const YEAR_MS: u64 = 365 * 24 * 60 * 60 * 1000;
+    let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
+    for ahead in [now() + YEAR_MS, LAST_MS] {
+        let (mut ada, mut bob, room) = two(&relay());
+        lies_about_the_time(&mut bob, &mut ada, &room, ahead, 0);
+        ada.says(&room, "when is now?");
+        bob.device.sync(&room).unwrap();
+        bob.says(&room, "later");
+        ada.device.sync(&room).unwrap();
+        let seen = ada.device.room(&room).unwrap();
+        assert!(seen.messages.iter().all(|message| message.wall_ms == ahead));
+        // The counter still keeps what followed what.
+        assert_eq!(texts(&seen), ["when is now?", "later"]);
+    }
+}
+
+/// With the last time there is and the last counter, nothing comes after: what is said then stands in the order of hashes.
+#[test]
+fn after_the_last_time_there_is_nothing_has_an_order() {
+    let (mut ada, mut bob, room) = two(&relay());
+    lies_about_the_time(&mut bob, &mut ada, &room, LAST_MS, u32::MAX);
+    let mut said: Vec<_> = (0..4).map(|n| (ada.says(&room, &n.to_string()), n.to_string())).collect();
+    said.sort();
+    let by_hash: Vec<_> = said.into_iter().map(|(_, text)| text).collect();
+    assert_eq!(ada.sees(&room), by_hash);
+    bob.device.sync(&room).unwrap();
+    assert_eq!(bob.sees(&room), by_hash);
+}
+
+/// What a relay withholds shows only once something later of the same device arrives, and it is lost to this device even if
+/// the relay hands out everything again: it is not asked for a second time.
+#[test]
+fn what_a_relay_withholds_shows_late_and_does_not_come_back() {
+    let (mut ada, mut bob, room) = two(&relay());
+    bob.device.sync(&room).unwrap();
+    bob.network.withholds.store(true, Ordering::SeqCst);
+    ada.says(&room, "one");
+    let report = bob.device.sync(&room).unwrap();
+    bob.network.withholds.store(false, Ordering::SeqCst);
+    assert_eq!(bob.network.withheld.lock().unwrap().len(), 1);
+    // Nothing tells Bob that there was something.
+    assert_eq!((report.received, report.missing), (0, 0));
+    assert!(bob.device.incomplete(&room).unwrap().is_empty());
+
+    ada.says(&room, "two");
+    assert_eq!(bob.device.sync(&room).unwrap().missing, 1);
+    bob.network.withheld.lock().unwrap().clear();
+    assert_eq!(bob.device.sync(&room).unwrap().missing, 0);
+    bob.restart();
+    assert_eq!(bob.sees(&room), ["two"]);
+    // It stays visible whose words are missing.
+    let ada_device = ada.device.room(&room).unwrap().messages[0].device.clone();
+    assert_eq!(bob.device.incomplete(&room).unwrap(), BTreeSet::from([ada_device]));
+    assert!(ada.device.incomplete(&room).unwrap().is_empty());
+}
+
+/// Bob, whom the relay does not tell of a removal, goes on writing with the key that the one who was removed has.
+#[test]
+fn a_relay_can_hide_that_somebody_was_removed() {
+    let relay = relay();
+    let (mut ada, mut bob, room) = two(&relay);
+    let mut eve = Person::new("eve@example.com", &relay);
+    ada.knows(&eve);
+    comes(&mut ada, &mut eve, &room, "eve@example.com");
+    bob.device.sync(&room).unwrap();
+    bob.network.old_roster.store(true, Ordering::SeqCst);
+    ada.device.remove(&room, "eve@example.com").unwrap();
+    bob.device.sync(&room).unwrap();
+    assert_eq!(bob.device.present(&room).unwrap().len(), 3);
+    bob.says(&room, "only for Ada");
+    assert_eq!(bob.device.queued(&room).unwrap(), 0);
+    // Once Ada has written with the new key, Bob gets what he cannot read, and is told no more than that.
+    ada.says(&room, "Eve is gone");
+    assert_eq!(bob.device.sync(&room).unwrap().refused, 1);
+    assert_eq!(bob.device.present(&room).unwrap().len(), 3);
+
+    // An honest relay does not hand it to Eve.
+    assert!(matches!(eve.device.sync(&room), Err(Error::Removed)));
+    bob.network.old_roster.store(false, Ordering::SeqCst);
+    bob.device.sync(&room).unwrap();
+    assert_eq!(bob.device.present(&room).unwrap().len(), 2);
+    assert_eq!(bob.sees(&room), ["only for Ada", "Eve is gone"]);
+}
+
+/// An invitation cannot be withdrawn: one that was left over lets in whom it was made for even after they were removed.
+#[test]
+fn who_was_removed_comes_back_with_an_old_invitation_but_not_unnoticed() {
+    let (mut ada, mut bob, room) = two(&relay());
+    let left_over = ada.device.invite(&room, "bob@example.net").unwrap();
+    ada.device.remove(&room, "bob@example.net").unwrap();
+    ada.says(&room, "Bob is gone");
+    assert!(matches!(bob.device.sync(&room), Err(Error::Removed)));
+    bob.device.streams().forget(&room).unwrap();
+    bob.device.join(&left_over).unwrap();
     ada.device.sync(&room).unwrap();
-    ada.says(&room, "when is now?");
-    assert_eq!(ada.device.room(&room).unwrap().messages[0].wall_ms, LAST_MS);
+    bob.device.sync(&room).unwrap();
+    ada.device.sync(&room).unwrap();
+    assert_eq!(bob.sees(&room), ["Bob is gone"]);
+    assert!(matches!(ada.device.say(&room, "secret", None), Err(Error::Stranger(who)) if who == "bob@example.net"));
+
+    // Removed again and invited anew, Bob is welcome.
+    let here = ada.device.present(&room).unwrap();
+    let seen = ada.device.room(&room).unwrap();
+    let back = here.iter().find(|device| seen.members[*device].standing == Standing::NotInvited).unwrap();
+    ada.device.remove(&room, back).unwrap();
+    assert!(matches!(bob.device.sync(&room), Err(Error::Removed)));
+    bob.device.streams().forget(&room).unwrap();
+    comes(&mut ada, &mut bob, &room, "bob@example.net");
+    ada.says(&room, "welcome back");
+    bob.device.sync(&room).unwrap();
+    assert_eq!(bob.sees(&room), ["Bob is gone", "welcome back"]);
 }
 
 #[test]
