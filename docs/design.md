@@ -107,6 +107,39 @@ moving a room without an administrator. Who administers a team room is in the [d
 
 **OPEN:** reports from private rooms without revealing members; how a decision reaches servers that take part from elsewhere.
 
+## Labels
+
+**Decided (direction), not built**, on 2 January 2027. A label is a short text at a person in one room, such as "Head of IT", "Support" or "Best man".
+
+- It stands beside the name and the confirmed address, never instead of them.
+- It is only shown and never gives a right. Programs show the real roles, founder and administrator, in a way that cannot be mistaken for a label.
+- Each room sets who gives labels: everybody to themselves, or only the founder and the administrators. Unless a room says otherwise, it is the founder and the
+  administrators in team and public rooms, and everybody to themselves in the others.
+- Everybody sees where a label comes from: from the person themselves, or from whom. Whoever was given one by somebody else can remove it from themselves.
+- The server does not learn labels: they are kept encrypted in the room. **OPEN:** what that means for a public room, which anybody may read.
+
+**The risk:** somebody calls themselves "Support" or "Bank" and is believed. That is why the origin is shown, and why in larger rooms not everybody labels themselves. It does
+not rule out the deception: whoever may give labels can give a false one.
+
+**OPEN:** how long a label may be, and which characters it may have.
+
+## Switches of a room
+
+**Decided (direction), not built**, on 2 January 2027. The founder sets these for the room:
+
+| Switch | Choices |
+|---|---|
+| who writes | everybody, or only the founder and the administrators |
+| who invites | only the founder, the administrators too, or everybody |
+| administrators may silence members | yes or no |
+| administrators may remove members | yes or no |
+| who gives [labels](#labels) | everybody to themselves, or only the founder and the administrators |
+
+- The three roles stay as they are: founder, administrator, member. Only the founder appoints administrators, and nobody makes up roles of their own.
+- A switch for a right comes only once the server and all devices can enforce it. A label gives no right, so there the devices check.
+
+**OPEN:** what holds if a switch is changed in two places at once; what each switch is set to in a new room, apart from labels.
+
 ## Voice and stage
 
 **Decided** on 2 January 2027: this is the direction. There is no date for it, and nothing of it is built.
