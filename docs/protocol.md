@@ -26,7 +26,7 @@ the one it follows.
 - The libraries are under MIT, this text under CC BY 4.0.
 - Edition 0 refers to two records of kernoid in a fixed version. From edition 1 on everything is written down here.
 - Whether private rooms use MLS or spaces stays open; the maintainers lean towards MLS.
-- The maintainer decides on editions for now. A rule for that comes before edition 1.
+- The maintainer decides on editions. By which rules, the [design notes](design.md#editions) say (decided on 2 January 2027).
 - There are three kinds of room: private, a team's and public. Beside them stands the letter, a kind of its own for people who have only
   mail (decided on 30 December 2026). It is no room: mail servers can read it, it is marked as a letter, and it is never sent by itself.
 - There is never a silent fallback to a weaker way. If no way fits, the program says so, and a person decides.
@@ -386,5 +386,4 @@ will change. What others' programs really do was not tried.
 
 ## Open for the maintainers
 
-1. MLS or spaces for private rooms, and with that perhaps for all.
-2. Who decides on an edition from edition 1 on (see the [design notes](design.md)).
+MLS or spaces for private rooms, and with that perhaps for all.

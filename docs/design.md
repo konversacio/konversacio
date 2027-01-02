@@ -27,9 +27,13 @@ by them, and so is every way that is added. Edition 0 has only a team room over 
 - Programs send harmless unknown values all the time, as [MLS](https://www.rfc-editor.org/rfc/rfc9420) suggests, so that
   nobody comes to rely on their absence. Every edition comes with tests that anybody can run.
 
-**Decided** on 1 January 2027: for now the maintainer decides on an edition. A rule for that comes before edition 1.
+**Decided** on 2 January 2027: the maintainer decides on an edition, also from edition 1 on, and by these rules:
 
-**OPEN:** that rule, how often an edition appears, how long an old one lasts.
+- Before it is decided, the draft is public, and there is a period in which anybody can object.
+- It comes with tests that anybody can run.
+- There is at most one edition a year.
+
+**OPEN:** how long the period for objections is, what becomes of an objection, how long an old edition lasts.
 
 ## Kinds of room
 
