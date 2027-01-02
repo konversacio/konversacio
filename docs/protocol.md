@@ -227,8 +227,8 @@ Why the founder alone appoints: if administrators could appoint and dismiss each
 show who is in the right. What a malicious administrator can do within the rule remains: let strangers in, who then read the past, and remove members.
 Strangers are shown as unknown, and the founder can dismiss the administrator and invite the members again.
 
-**Handing over the founder's role** (decided on 2 January 2027, not in the prototype): the founder can give it to somebody else, as long as they are there, and
-only if they agree. Nobody takes it from them, and nobody gets it after they are gone. **OPEN:** how it is done in the list of members.
+**Handing over the founder's role** (decided on 2 January 2027, not in the prototype): the founder can give it to somebody else. It takes the consent of the
+founder, who has to be there for it: nobody takes the role from them, and nobody gets it after they are gone. **OPEN:** how it is done in the list of members.
 
 **OPEN:** an administrator who breaks the rule and then
 leaves or is removed by another program that does not keep to it – nobody is marked any more, and the room goes on.
