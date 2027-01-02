@@ -89,6 +89,8 @@ moving a room without an administrator. Who administers a team room is in the [d
 
 ## Keeping order
 
+**Decided** on 2 January 2027: this is the direction. There is no date for it, and nothing of it is built.
+
 - **Private:** the members remove somebody, block or leave. The server cannot do it for them.
 - **Team:** the organisation gives the rights, with the accounts and groups it already has. Whoever leaves it leaves its
   rooms. Edition 0 knows no organisation: there the founder appoints the [administrators](protocol.md#administrators).
@@ -106,6 +108,8 @@ moving a room without an administrator. Who administers a team room is in the [d
 **OPEN:** reports from private rooms without revealing members; how a decision reaches servers that take part from elsewhere.
 
 ## Voice and stage
+
+**Decided** on 2 January 2027: this is the direction. There is no date for it, and nothing of it is built.
 
 - **Call:** two people or a few, directly from device to device where possible. Both sides then see each other's network
   address.
