@@ -51,8 +51,8 @@ a room beyond those of its administrators. A person can have several devices in 
 - A key is named by the SHA-256 hash of its public part.
 
 The exact bytes are defined by kernoid's records on
-[streams](https://github.com/kernoid/kernoid/blob/v0.13.3/kpr/0012-streams.md) (KPR 0012) and
-[signed events](https://github.com/kernoid/kernoid/blob/v0.13.3/kpr/0013-signed-events.md) (KPR 0013), as of kernoid 0.13.3.
+[streams](https://github.com/kernoid/kernoid/blob/v0.14.1/kpr/0012-streams.md) (KPR 0012) and
+[signed events](https://github.com/kernoid/kernoid/blob/v0.14.1/kpr/0013-signed-events.md) (KPR 0013), as of kernoid 0.14.1.
 
 **Decided:** edition 0 refers to these two texts in this fixed version; from edition 1 on the forms are written down here. Nothing
 in the specification may need kernoid: both texts are open and can be implemented without it, but until then it takes three
@@ -162,7 +162,7 @@ takes over from a founder who is gone. **Proposal:** how this is done, as writte
 
 The space keeps a signed list of its members. Each change to it is signed by the device that makes it and names the one
 before. The list knows one right for managing, `members`
-([KPR 0012, 6](https://github.com/kernoid/kernoid/blob/v0.13.3/kpr/0012-streams.md)), and whoever has it may do everything,
+([KPR 0012, 6](https://github.com/kernoid/kernoid/blob/v0.14.1/kpr/0012-streams.md)), and whoever has it may do everything,
 also give it to others or put the founder out. Who may do what is therefore a rule of konversacio. Programs keep to it, and every
 program checks it against the list, with the same result for the same list.
 

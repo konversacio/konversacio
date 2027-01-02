@@ -16,13 +16,13 @@ publish = false
 [workspace.dependencies]
 konversacio-core = { path = "crates/konversacio-core", version = "0.0.0" }
 konversacio-service = { path = "crates/konversacio-service", version = "0.0.0" }
-kernoid-blob = "0.13.3"
-kernoid-codec = { version = "0.13.3", features = ["der"] }
-kernoid-core = { version = "0.13.3", features = ["log"] }
-kernoid-crypt = "0.13.3"
-kernoid-relay = { version = "0.13.3", default-features = false, features = ["testing"] }
-kernoid-runtime = { version = "0.13.3", features = ["cli"] }
-kernoid-spaces = "0.13.3"
+kernoid-blob = "0.14.1"
+kernoid-codec = { version = "0.14.1", features = ["der"] }
+kernoid-core = { version = "0.14.1", features = ["log"] }
+kernoid-crypt = "0.14.1"
+kernoid-relay = { version = "0.14.1", default-features = false, features = ["testing"] }
+kernoid-runtime = { version = "0.14.1", features = ["cli"] }
+kernoid-spaces = "0.14.1"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
 
