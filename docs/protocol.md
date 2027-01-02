@@ -227,7 +227,10 @@ Why the founder alone appoints: if administrators could appoint and dismiss each
 show who is in the right. What a malicious administrator can do within the rule remains: let strangers in, who then read the past, and remove members.
 Strangers are shown as unknown, and the founder can dismiss the administrator and invite the members again.
 
-**OPEN:** handing the founder's role to somebody else while the founder is there; an administrator who breaks the rule and then
+**Handing over the founder's role** (decided on 2 January 2027, not in the prototype): the founder can give it to somebody else, as long as they are there, and
+only if they agree. Nobody takes it from them, and nobody gets it after they are gone. **OPEN:** how it is done in the list of members.
+
+**OPEN:** an administrator who breaks the rule and then
 leaves or is removed by another program that does not keep to it – nobody is marked any more, and the room goes on.
 
 A false clock is no breach: what it dates too far ahead is [held back](#events), and the room goes on.
@@ -239,7 +242,10 @@ does not manage the room asks the founder or an administrator, who has to make s
 
 **OPEN**, for a person's devices: a link is for one room, and the contacts do not come with it.
 
-**OPEN**, for the room as a whole: leaving; renaming; how the others
+**Leaving and renaming** (decided on 2 January 2027, not in the prototype): both become part of the specification. **OPEN:** how, who may rename, and what
+becomes of a room whose founder leaves without having handed it over.
+
+**OPEN**, for the room as a whole: how the others
 learn of a wrong guest; how to treat a device that never proves whose it is – today it is shown as unconfirmed, and writing goes on; a card that expires
 while its owner is in the room, which is not noticed there today.
 
