@@ -98,7 +98,7 @@ over a way they trust.
 gave somebody the name, not that the key is theirs. The prototype does not look for cards yet, they are handed over as files.
 
 **OPEN:** under which path, and how the domain confirms the name – until then the address is only
-what the card says; how the person's key gets to another device; revoking a key; a second history hidden behind cards that were never seen, which nobody
+what the card says; how the person's key gets to another device; revoking a key, which comes before edition 1 (see the [design notes](design.md#moving)); a second history hidden behind cards that were never seen, which nobody
 notices today.
 
 ## Ways

@@ -82,7 +82,9 @@ people the server does not know, and kernoid's relay, which knows the devices of
 server is gone, the devices of the members bring the history along, as far as they have it. A room at home in Matrix or MIMI
 follows the rules there.
 
-**OPEN:** how long a move is delayed; how a stolen key is revoked; two administrators who move a room to different servers;
+**Decided** on 2 January 2027: how a person's stolen key is revoked is designed together with moving, and there is no edition 1 before that.
+
+**OPEN:** how long a move is delayed; how the key is revoked; two administrators who move a room to different servers;
 moving a room without an administrator. Who administers a team room is in the [draft](protocol.md#administrators).
 
 ## Keeping order
