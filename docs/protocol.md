@@ -254,7 +254,7 @@ while its owner is in the room, which is not noticed there today.
   same events see the same room.
 - **Late.** An event that arrives late takes its place by its time, which can be above what somebody has read already. A program that
   shows messages as they come says so, and when it was written.
-- **Dated ahead.** An event dated more than 24 hours ahead of the device's own clock is held back: the device keeps it, and shows it
+- **Dated ahead** (the 24 hours: decided for edition 0 on 2 January 2027). An event dated more than 24 hours ahead of the device's own clock is held back: the device keeps it, and shows it
   once its time is no further ahead than that. This holds for every event, whoever wrote it, and follows from its time alone, so all devices
   with the same events show the same, as far as their clocks agree. The program names the device, how many events are held back, and until when.
 - **The clock.** A device dates what it writes after the latest event it shows, never after one that is held back. So it is drawn along by
@@ -379,7 +379,7 @@ will change. What others' programs really do was not tried.
 - MIMI's content format already describes replies, reactions, edits, deletions and attachments. Before edition 1 it should
   be checked whether konversacio can take it over instead of its own events.
 - Times need a witness. MIMI takes the hub's, which the hub can falsify; edition 0 takes the writer's, which every member can, and holds
-  back what lies far ahead of the reader's clock. **OPEN:** whether a day is too much, and what is dated back.
+  back what lies far ahead of the reader's clock. A day is decided for edition 0. **OPEN:** what is dated back.
 - What is missing has to be asked for again, as Matrix does.
 - An invitation should be bound to a key, so that no number has to be compared. MIMI's consent is worth a look for who may invite whom.
 - The single relay is a weakness that MIMI's hub shares and Matrix does not have.
