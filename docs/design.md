@@ -9,6 +9,11 @@ What is planned beyond the [whitepaper](https://github.com/konversacio/whitepape
 specification. What the first [draft of the protocol](protocol.md) has taken up stands there; the rest is not built, and nothing
 has been reviewed. What is not settled is marked **OPEN**.
 
+## The rules
+
+**Decided** on 2 January 2027: the ten rules of the [whitepaper](https://github.com/konversacio/whitepaper/blob/main/whitepaper.md#the-rules) hold. Every edition is measured
+by them, and so is every way that is added. Edition 0 has only a team room over one way, so it does not show all of them yet.
+
 ## Editions
 
 - The specification appears as a whole, in numbered editions. A program keeps an edition or it does not; there are no
