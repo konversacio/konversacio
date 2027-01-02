@@ -94,7 +94,10 @@ it compares the card with what it knows:
 The first card of a person is believed. To be sure, two people compare the whole hash of the key, 64 hexadecimal digits,
 over a way they trust.
 
-**OPEN:** where a card is found, and how a domain confirms that it gave somebody the name – until then the address is only
+**Decided** on 2 January 2027: a card is found over HTTPS under the domain of its address. Comparing the keys stays: a domain can say that it
+gave somebody the name, not that the key is theirs. The prototype does not look for cards yet, they are handed over as files.
+
+**OPEN:** under which path, and how the domain confirms the name – until then the address is only
 what the card says; how the person's key gets to another device; revoking a key; a second history hidden behind cards that were never seen, which nobody
 notices today.
 

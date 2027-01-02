@@ -125,5 +125,7 @@ first.
 
 ## The basics
 
-**OPEN:** where the contact card lives (HTTPS under the domain, DNS) and how the first key is checked; encryption towards
+**Decided** on 2 January 2027: the contact card is found over HTTPS under the domain of the address, and people still compare the keys.
+
+**OPEN:** under which path, and how the domain confirms an address; how much of a card a stranger sees; encryption towards
 others – MLS, or the one of kernoid's spaces; the leaning is MLS.
