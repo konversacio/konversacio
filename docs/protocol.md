@@ -5,7 +5,7 @@ nav_order: 3
 
 # Protocol, edition 0
 
-A draft of 1 January 2027. Edition 0 is an experiment: it promises nothing, no later edition has to read it, and nobody
+A draft of 2 January 2027. Edition 0 is an experiment: it promises nothing, no later edition has to read it, and nobody
 outside the project has reviewed it. The prototype in this repository does what is written here.
 
 - **Decided** – the maintainers have settled it.
@@ -217,8 +217,8 @@ Once nobody is marked, the room goes on for everybody with the next `sync`. To g
 harm it anyway, by removing everybody; this way nobody goes on writing without knowing.
 
 Two things still happen in a room that stands still. What somebody wrote before they knew goes out with the synchronisation that
-tells them. And a guest who was confirmed before comes in if only the connection was missing. An invitation that is out lets nobody in, as
-nobody is confirmed. **OPEN:** to hold back the two as well.
+tells them; **decided** on 2 January 2027: so it stays, as otherwise words would be lost without any fault of who wrote them. And a guest who was confirmed
+before comes in if only the connection was missing. **OPEN:** to hold back the guest. An invitation that is out lets nobody in, as nobody is confirmed.
 
 Why the founder alone appoints: if administrators could appoint and dismiss each other, a single malicious one could dismiss all others, and the list would not
 show who is in the right. What a malicious administrator can do within the rule remains: let strangers in, who then read the past, and remove members.
